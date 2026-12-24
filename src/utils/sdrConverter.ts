@@ -138,6 +138,57 @@ export function haversineDistanceAndBearing(
   return { distanceM: R * c, bearingDeg };
 }
 
+export type SdrVersion = 'SDR33' | 'SDR20';
+export type SdrRecordType = '08KI' | '08TP';
+export type SdrAlign = 'left' | 'right';
+
+export interface SdrExportOptions {
+  version?: SdrVersion;
+  recordType?: SdrRecordType;
+  decimals?: 3 | 4;
+  coordAlign?: SdrAlign;
+  includeScale?: boolean;
+  includeInstrument?: boolean;
+  autoIndexNumeric?: boolean;
+}
+
+export const DEFAULT_SDR_EXPORT_OPTIONS: Required<SdrExportOptions> = {
+  version: 'SDR33',
+  recordType: '08KI',
+  decimals: 3,
+  coordAlign: 'left',
+  includeScale: true,
+  includeInstrument: true,
+  autoIndexNumeric: false,
+};
+
+/**
+ * Strips non-ASCII / Arabic / control characters so Total Stations
+ * (Sokkia SET / CX / FX / IM) never reject the exported .sdr file.
+ */
+export function sanitizeSdrText(raw: string, fallback = 'PT', maxLen = 16): string {
+  const cleaned = raw
+    .normalize('NFKD')
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/[\t\r\n]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .replace(/^[-_.\s]+|[-_.\s]+$/g, '');
+  const safe = cleaned || fallback;
+  return safe.slice(0, maxLen);
+}
+
+const SDR_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatSdrTimestamp(date: Date): string {
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mmm = SDR_MONTHS[date.getMonth()] || 'Jan';
+  const yy = String(date.getFullYear()).slice(-2);
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${dd}-${mmm}-${yy} ${hh}:${mm}`;
+}
+
 /**
  * Parses Sokkia SDR33/SDR20 files (fixed-width 08KI/08TP/08MC, 02TP, delimited SDR)
  * AND gracefully parses CSV / TXT PNEZD files so users can convert in ANY direction!
@@ -153,12 +204,56 @@ export function parseSurveyFile(rawText: string): { points: SurveyPoint[]; detec
 
   const points: SurveyPoint[] = [];
   let isSdr = false;
+  let detectedSdr20 = false;
 
   for (const line of lines) {
-    // Classic Sokkia SDR33 record codes: 08KI, 08TP, 08MC, 02TP, 08NM
+    if (/^00NMSDR20/i.test(line)) {
+      isSdr = true;
+      detectedSdr20 = true;
+      continue;
+    }
+    if (/^00NMSDR33/i.test(line)) {
+      isSdr = true;
+      continue;
+    }
+
+    // Classic Sokkia SDR33/SDR20 record codes: 08KI, 08TP, 08MC, 02TP, 08NM
     if (/^(08|02)(KI|TP|MC|NM|KD)/i.test(line)) {
       isSdr = true;
-      // Try fixed-width SDR33 first (16-char numeric fields)
+
+      // 1) Fixed-width SDR33 (4 + 16 ID + 16 N + 16 E + 16 Z + optional 16 Code)
+      if (!detectedSdr20 && line.length >= 68) {
+        const id = line.slice(4, 20).trim();
+        const nStr = line.slice(20, 36).trim();
+        const eStr = line.slice(36, 52).trim();
+        const zStr = line.slice(52, 68).trim();
+        const n = Number(nStr);
+        const e = Number(eStr);
+        const z = zStr ? Number(zStr) : 0;
+        const code = line.slice(68, 84).trim() || line.slice(68).trim() || 'PT';
+        if (id && nStr !== '' && eStr !== '' && Number.isFinite(n) && Number.isFinite(e)) {
+          points.push({ id, n, e, z: Number.isFinite(z) ? z : 0, code });
+          continue;
+        }
+      }
+
+      // 2) Fixed-width SDR20 (4 + 4 ID + 10 N + 10 E + 10 Z + optional 16 Code)
+      if (line.length >= 38 && (detectedSdr20 || line.length < 68)) {
+        const id = line.slice(4, 8).trim();
+        const nStr = line.slice(8, 18).trim();
+        const eStr = line.slice(18, 28).trim();
+        const zStr = line.slice(28, 38).trim();
+        const n = Number(nStr);
+        const e = Number(eStr);
+        const z = zStr ? Number(zStr) : 0;
+        const code = line.slice(38, 54).trim() || line.slice(38).trim() || 'PT';
+        if (id && nStr !== '' && eStr !== '' && Number.isFinite(n) && Number.isFinite(e)) {
+          points.push({ id, n, e, z: Number.isFinite(z) ? z : 0, code });
+          continue;
+        }
+      }
+
+      // 3) Whitespace-delimited SDR fallback
       const tail = line.slice(4);
       const tokens = tail.trim().split(/\s+/);
       if (tokens.length >= 4 && !Number.isNaN(Number(tokens[1])) && !Number.isNaN(Number(tokens[2]))) {
@@ -169,25 +264,12 @@ export function parseSurveyFile(rawText: string): { points: SurveyPoint[]; detec
           z: parseFloat(tokens[3]) || 0,
           code: tokens.slice(4).join(' ') || 'PT',
         });
-        continue;
-      }
-      // Fixed-width fallback: 16 chars PtID, 16 N, 16 E, 16 Z, 16 Code
-      if (line.length >= 68) {
-        const id = line.slice(4, 20).trim();
-        const n = parseFloat(line.slice(20, 36).trim());
-        const e = parseFloat(line.slice(36, 52).trim());
-        const z = parseFloat(line.slice(52, 68).trim());
-        const code = line.slice(68).trim() || 'PT';
-        if (id && Number.isFinite(n) && Number.isFinite(e)) {
-          points.push({ id, n, e, z: Number.isFinite(z) ? z : 0, code });
-          continue;
-        }
       }
     }
   }
 
   if (isSdr && points.length > 0) {
-    return { points, detectedFormat: 'Sokkia SDR33 / SDR20' };
+    return { points, detectedFormat: detectedSdr20 ? 'Sokkia SDR20' : 'Sokkia SDR33' };
   }
 
   // Delimited CSV / TXT (P,N,E,Z,Code or P,E,N,Z,Code)
@@ -227,29 +309,79 @@ export function parseSurveyFile(rawText: string): { points: SurveyPoint[]; detec
   return { points, detectedFormat: points.length > 0 ? 'CSV / TXT (PNEZD)' : 'غير معروف' };
 }
 
-function padRight(s: string, len: number): string {
+function padField(s: string, len: number, align: SdrAlign = 'left'): string {
   const clean = s.slice(0, len);
-  return clean + ' '.repeat(Math.max(0, len - clean.length));
+  const gap = Math.max(0, len - clean.length);
+  return align === 'right' ? ' '.repeat(gap) + clean : clean + ' '.repeat(gap);
 }
 
-function padNum(n: number, len = 16, dec = 3): string {
-  const s = n.toFixed(dec);
-  return s.slice(0, len) + ' '.repeat(Math.max(0, len - s.length));
-}
-
-export function exportPointsToSdr33(points: SurveyPoint[], jobName = 'ALAA_AI_JOB'): string {
-  const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10);
-  const out: string[] = [
-    `00NMSDR33 V04-04.02  0000${dateStr} 12:00 111111`,
-    `10NM${padRight(jobName, 16)}121111`,
-    `01NM:SOKKIA SET    000000  0.000`,
-  ];
-  for (const p of points) {
-    out.push(
-      `08KI${padRight(p.id, 16)}${padNum(p.n, 16, 3)}${padNum(p.e, 16, 3)}${padNum(p.z, 16, 3)}${padRight(p.code || 'PT', 16)}`
-    );
+function formatCoordField(val: number, len: number, decimals: 3 | 4, align: SdrAlign): string {
+  const safeVal = Number.isFinite(val) ? val : 0;
+  let str = safeVal.toFixed(decimals);
+  if (str.length > len) {
+    // Reduce decimals cleanly if coordinate exceeds narrow SDR20 field width
+    for (let d = decimals - 1; d >= 0 && str.length > len; d--) {
+      str = safeVal.toFixed(d);
+    }
   }
+  return padField(str, len, align);
+}
+
+/**
+ * Exports survey points in strict Lazy Converter / Sokkia SDR33 or SDR20 format.
+ * Uses pure printable ASCII and CRLF (\r\n) line endings for total-station compatibility.
+ */
+export function exportPointsToSdr33(
+  points: SurveyPoint[],
+  jobName = 'ALAA_SITE',
+  options?: SdrExportOptions
+): string {
+  const opts = { ...DEFAULT_SDR_EXPORT_OPTIONS, ...options };
+  const safeJob = sanitizeSdrText(jobName, 'ALAA_SITE', 16).toUpperCase();
+  const stamp = formatSdrTimestamp(new Date());
+  const versionTag = opts.version === 'SDR20' ? 'SDR20' : 'SDR33';
+
+  const out: string[] = [
+    `00NM${versionTag} V04-04.02  0000${stamp} 111111`,
+    `10NM${padField(safeJob, 16, 'left')}121111`,
+  ];
+
+  if (opts.includeScale) {
+    out.push('06NM1.00000000');
+  }
+  if (opts.includeInstrument) {
+    out.push('01NM:SOKKIA SET    000000  0.000');
+  }
+
+  points.forEach((p, idx) => {
+    const fallbackId = String(idx + 1);
+    const rawCode = sanitizeSdrText(p.code || 'PT', 'PT', 16);
+
+    if (opts.version === 'SDR20') {
+      const cleanedDigits = p.id.replace(/\D/g, '');
+      const idVal =
+        opts.autoIndexNumeric || !cleanedDigits
+          ? String(idx + 1).slice(-4)
+          : cleanedDigits.slice(-4);
+      const idField = padField(idVal, 4, 'right');
+      const nField = formatCoordField(p.n, 10, opts.decimals, opts.coordAlign);
+      const eField = formatCoordField(p.e, 10, opts.decimals, opts.coordAlign);
+      const zField = formatCoordField(p.z, 10, opts.decimals, opts.coordAlign);
+      const codeField = padField(rawCode, 16, 'left');
+      out.push(`${opts.recordType}${idField}${nField}${eField}${zField}${codeField}`);
+    } else {
+      const idVal = opts.autoIndexNumeric
+        ? fallbackId
+        : sanitizeSdrText(p.id, fallbackId, 16);
+      const idField = padField(idVal, 16, 'left');
+      const nField = formatCoordField(p.n, 16, opts.decimals, opts.coordAlign);
+      const eField = formatCoordField(p.e, 16, opts.decimals, opts.coordAlign);
+      const zField = formatCoordField(p.z, 16, opts.decimals, opts.coordAlign);
+      const codeField = padField(rawCode, 16, 'left');
+      out.push(`${opts.recordType}${idField}${nField}${eField}${zField}${codeField}`);
+    }
+  });
+
   return out.join('\r\n') + '\r\n';
 }
 
@@ -323,13 +455,15 @@ export function exportPointsToGeoJson(points: SurveyPoint[], zone = 36, hemisphe
   return JSON.stringify({ type: 'FeatureCollection', features }, null, 2);
 }
 
-export const SAMPLE_SDR33 = `00NMSDR33 V04-04.02  00002026-12-23 10:30 111111
-10NMALAA_SITE_SURVEY 121111
-08KIBM-1            3324150.245     335412.110      24.850          BM
-08KIPT-1            3324162.800     335425.430      24.620          CORNER
-08KIPT-2            3324162.550     335444.910      24.510          CORNER
-08KIPT-3            3324148.120     335444.680      24.740          CORNER
-08KIPT-4            3324148.410     335425.200      24.820          CORNER
-08KIRD-1            3324170.000     335430.000      24.150          ROAD
-08KIRD-2            3324170.200     335448.000      24.120          ROAD
-08KIMH-1            3324169.850     335439.250      23.980          MANHOLE`;
+export const SAMPLE_SDR33 = `00NMSDR33 V04-04.02  000024-Dec-26 10:30 111111
+10NMALAA_SITE       121111
+06NM1.00000000
+01NM:SOKKIA SET    000000  0.000
+08KIBM-1            3324150.245     335412.110      24.850          BM              
+08KIPT-1            3324162.800     335425.430      24.620          CORNER          
+08KIPT-2            3324162.550     335444.910      24.510          CORNER          
+08KIPT-3            3324148.120     335444.680      24.740          CORNER          
+08KIPT-4            3324148.410     335425.200      24.820          CORNER          
+08KIRD-1            3324170.000     335430.000      24.150          ROAD            
+08KIRD-2            3324170.200     335448.000      24.120          ROAD            
+08KIMH-1            3324169.850     335439.250      23.980          MANHOLE         `;

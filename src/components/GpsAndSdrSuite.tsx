@@ -13,9 +13,13 @@ import {
   Globe,
   FileCode2,
   ArrowLeftRight,
+  Eye,
+  EyeOff,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { GpsPoint } from '../types';
 import {
+  DEFAULT_SDR_EXPORT_OPTIONS,
   exportPointsToCsv,
   exportPointsToDxf,
   exportPointsToGeoJson,
@@ -24,6 +28,11 @@ import {
   haversineDistanceAndBearing,
   parseSurveyFile,
   SAMPLE_SDR33,
+  sanitizeSdrText,
+  SdrAlign,
+  SdrExportOptions,
+  SdrRecordType,
+  SdrVersion,
   SurveyPoint,
   utmToWgs84,
   wgs84ToUtm,
@@ -73,6 +82,9 @@ export function GpsAndSdrSuiteScreen({
   const [utmZone, setUtmZone] = useState(36);
   const [utmHemi, setUtmHemi] = useState<'N' | 'S'>('N');
   const [swapEN, setSwapEN] = useState(false);
+  const [sdrJobName, setSdrJobName] = useState('ALAA_SITE');
+  const [sdrOptions, setSdrOptions] = useState<Required<SdrExportOptions>>({ ...DEFAULT_SDR_EXPORT_OPTIONS });
+  const [showSdrPreview, setShowSdrPreview] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const stopWatch = () => {
@@ -208,31 +220,47 @@ export function GpsAndSdrSuiteScreen({
     onToast(`تم استيراد ${res.points.length} نقطة من ${file.name}`, 'success');
   };
 
-  const exportSdr = (fmt: 'sdr' | 'csv_pnezd' | 'csv_penzd' | 'txt' | 'dxf' | 'kml' | 'geojson', srcPts = normalizedSdrPoints, baseName = 'survey-export') => {
+  const safeJobName = useMemo(() => sanitizeSdrText(sdrJobName, 'ALAA_SITE', 16).toUpperCase(), [sdrJobName]);
+
+  const rawSdrPreview = useMemo(
+    () => exportPointsToSdr33(normalizedSdrPoints, safeJobName, sdrOptions),
+    [normalizedSdrPoints, safeJobName, sdrOptions]
+  );
+
+  const exportSdr = (
+    fmt: 'sdr' | 'csv_pnezd' | 'csv_penzd' | 'txt' | 'dxf' | 'kml' | 'geojson',
+    srcPts = normalizedSdrPoints,
+    baseName = safeJobName
+  ) => {
     if (srcPts.length === 0) {
       onToast('لا توجد نقاط للتصدير.', 'error');
       return;
     }
+    const cleanFileBase = sanitizeSdrText(baseName, 'survey-export', 32).replace(/\s+/g, '_');
     if (fmt === 'sdr') {
-      downloadTextFile(`${baseName}.sdr`, exportPointsToSdr33(srcPts, baseName.toUpperCase()));
-      onToast('تم تصدير ملف Sokkia SDR33 (.sdr) بنجاح!', 'success');
+      downloadTextFile(
+        `${cleanFileBase}.sdr`,
+        exportPointsToSdr33(srcPts, baseName, sdrOptions),
+        'text/plain;charset=ascii'
+      );
+      onToast(`تم تصدير ملف ${sdrOptions.version} (${sdrOptions.recordType}) بنجاح بصيغة Lazy Converter!`, 'success');
     } else if (fmt === 'csv_pnezd') {
-      downloadTextFile(`${baseName}-PNEZD.csv`, exportPointsToCsv(srcPts, 'PNEZD', ','), 'text/csv;charset=utf-8');
+      downloadTextFile(`${cleanFileBase}-PNEZD.csv`, exportPointsToCsv(srcPts, 'PNEZD', ','), 'text/csv;charset=utf-8');
       onToast('تم تصدير CSV (P,N,E,Z,D).', 'success');
     } else if (fmt === 'csv_penzd') {
-      downloadTextFile(`${baseName}-PENZD.csv`, exportPointsToCsv(srcPts, 'PENZD', ','), 'text/csv;charset=utf-8');
+      downloadTextFile(`${cleanFileBase}-PENZD.csv`, exportPointsToCsv(srcPts, 'PENZD', ','), 'text/csv;charset=utf-8');
       onToast('تم تصدير CSV (P,E,N,Z,D).', 'success');
     } else if (fmt === 'txt') {
-      downloadTextFile(`${baseName}.txt`, exportPointsToCsv(srcPts, 'PNEZD', '\t'));
+      downloadTextFile(`${cleanFileBase}.txt`, exportPointsToCsv(srcPts, 'PNEZD', '\t'));
       onToast('تم تصدير ملف نصي TXT مفصول بـ Tab.', 'success');
     } else if (fmt === 'dxf') {
-      downloadTextFile(`${baseName}.dxf`, exportPointsToDxf(srcPts), 'application/dxf');
+      downloadTextFile(`${cleanFileBase}.dxf`, exportPointsToDxf(srcPts), 'application/dxf');
       onToast('تم تصدير ملف AutoCAD DXF بنجاح!', 'success');
     } else if (fmt === 'kml') {
-      downloadTextFile(`${baseName}.kml`, exportPointsToKml(srcPts, utmZone, utmHemi), 'application/vnd.google-earth.kml+xml');
+      downloadTextFile(`${cleanFileBase}.kml`, exportPointsToKml(srcPts, utmZone, utmHemi), 'application/vnd.google-earth.kml+xml');
       onToast('تم تصدير ملف Google Earth KML بنجاح!', 'success');
     } else {
-      downloadTextFile(`${baseName}.geojson`, exportPointsToGeoJson(srcPts, utmZone, utmHemi), 'application/geo+json');
+      downloadTextFile(`${cleanFileBase}.geojson`, exportPointsToGeoJson(srcPts, utmZone, utmHemi), 'application/geo+json');
       onToast('تم تصدير ملف GeoJSON بنجاح!', 'success');
     }
   };
@@ -578,6 +606,148 @@ export function GpsAndSdrSuiteScreen({
 
             {renderMiniPlot()}
 
+            {/* Lazy Converter / Sokkia SDR export settings */}
+            <div className="rounded-2xl bg-[#0b0906] border border-[#e2b859]/30 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-display font-bold text-[#fae8b2] flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#e2b859]" />
+                  <span>إعدادات تصدير SDR (نظام Lazy Converter / Sokkia)</span>
+                </p>
+                <span className="font-mono text-[10px] text-[#7dd3fc] bg-[#141821] px-2 py-0.5 rounded" dir="ltr">
+                  {sdrOptions.recordType} | ID | {swapEN ? 'E (swapped)' : 'N'} | {swapEN ? 'N (swapped)' : 'E'} | Z | CODE
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                <label className="block col-span-2 sm:col-span-1">
+                  <span className="text-[11px] text-[#bfb191] block mb-1">اسم Job (ASCII)</span>
+                  <input
+                    type="text"
+                    maxLength={16}
+                    value={sdrJobName}
+                    onChange={(e) => setSdrJobName(e.target.value)}
+                    placeholder="ALAA_SITE"
+                    dir="ltr"
+                    className="surface-input w-full min-h-[38px] rounded-lg px-2.5 font-mono text-xs"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-[11px] text-[#bfb191] block mb-1">الإصدار</span>
+                  <select
+                    value={sdrOptions.version}
+                    onChange={(e) => setSdrOptions((o) => ({ ...o, version: e.target.value as SdrVersion }))}
+                    className="surface-input w-full min-h-[38px] rounded-lg px-2 text-xs"
+                  >
+                    <option value="SDR33">SDR33 (أجهزة حديثة)</option>
+                    <option value="SDR20">SDR20 (قديم / 4 أرقام)</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-[11px] text-[#bfb191] block mb-1">نوع السجل</span>
+                  <select
+                    value={sdrOptions.recordType}
+                    onChange={(e) => setSdrOptions((o) => ({ ...o, recordType: e.target.value as SdrRecordType }))}
+                    className="surface-input w-full min-h-[38px] rounded-lg px-2 text-xs"
+                  >
+                    <option value="08KI">08KI (توقيع / مدخل)</option>
+                    <option value="08TP">08TP (رفع / مقاس)</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-[11px] text-[#bfb191] block mb-1">الخانات العشرية</span>
+                  <select
+                    value={sdrOptions.decimals}
+                    onChange={(e) => setSdrOptions((o) => ({ ...o, decimals: Number(e.target.value) as 3 | 4 }))}
+                    className="surface-input w-full min-h-[38px] rounded-lg px-2 text-xs"
+                  >
+                    <option value={3}>3 خانات (0.000)</option>
+                    <option value={4}>4 خانات (0.0000)</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-[11px] text-[#bfb191] block mb-1">المحاذاة</span>
+                  <select
+                    value={sdrOptions.coordAlign}
+                    onChange={(e) => setSdrOptions((o) => ({ ...o, coordAlign: e.target.value as SdrAlign }))}
+                    className="surface-input w-full min-h-[38px] rounded-lg px-2 text-xs"
+                  >
+                    <option value="left">يسار (Left - قياسي)</option>
+                    <option value="right">يمين (Right)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#ece1c6]">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sdrOptions.includeScale}
+                      onChange={(e) => setSdrOptions((o) => ({ ...o, includeScale: e.target.checked }))}
+                      className="accent-[#e2b859]"
+                    />
+                    <span>تضمين Scale (06NM)</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sdrOptions.includeInstrument}
+                      onChange={(e) => setSdrOptions((o) => ({ ...o, includeInstrument: e.target.checked }))}
+                      className="accent-[#e2b859]"
+                    />
+                    <span>تضمين الجهاز (01NM)</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sdrOptions.autoIndexNumeric}
+                      onChange={(e) => setSdrOptions((o) => ({ ...o, autoIndexNumeric: e.target.checked }))}
+                      className="accent-[#e2b859]"
+                    />
+                    <span>ترقيم تلقائي (1,2,3...)</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSdrPreview((v) => !v)}
+                    className="gold-outline-btn h-8 px-2.5 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer"
+                  >
+                    {showSdrPreview ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{showSdrPreview ? 'إخفاء المعاينة' : 'معاينة نص SDR الخام'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await shareOrCopy(`${safeJobName}.sdr`, rawSdrPreview);
+                      onToast('تم نسخ نص ملف SDR الخام للحافظة.', 'success');
+                    }}
+                    className="gold-outline-btn h-8 px-2.5 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>نسخ SDR</span>
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-[#96896d]">
+                اسم الملف النهائي: <span className="font-mono text-[#fae8b2]" dir="ltr">{safeJobName}.sdr</span> · ترميز ASCII صافي · فواصل أسطر CRLF (متوافق مع Sokkia SET / CX / FX / IM و Sokkia Link).
+              </p>
+
+              {showSdrPreview && (
+                <div className="rounded-xl bg-[#07090e] border border-[#e2b859]/25 p-3 overflow-x-auto" dir="ltr">
+                  <pre className="font-mono text-[10.5px] leading-relaxed text-[#e2e8f0] whitespace-pre">
+                    {rawSdrPreview}
+                  </pre>
+                </div>
+              )}
+            </div>
+
             {/* All export format buttons */}
             <div>
               <p className="text-xs font-display font-bold text-[#e2b859] mb-2">
@@ -586,7 +756,7 @@ export function GpsAndSdrSuiteScreen({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <button type="button" onClick={() => exportSdr('sdr')} className="gold-btn min-h-[44px] rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer">
                   <Download className="w-3.5 h-3.5" />
-                  <span>Sokkia SDR33</span>
+                  <span>تصدير {sdrOptions.version} (.sdr)</span>
                 </button>
                 <button type="button" onClick={() => exportSdr('dxf')} className="gold-outline-btn min-h-[44px] rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer">
                   <FileCode2 className="w-3.5 h-3.5" />

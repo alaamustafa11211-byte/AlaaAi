@@ -9,12 +9,16 @@ import {
   Package,
   ChevronDown,
   ChevronUp,
+  Compass,
+  Building2,
+  ExternalLink,
 } from 'lucide-react';
 import { downloadTextFile } from '../utils/storage';
 import { EXTRA_LISPS } from '../data/extraLisps';
+import { SABER_SURVEY_LISPS, YQARCH_CHEATSHEET, YQARCH_LISPS } from '../data/proSuitesLisps';
 import { ScreenHeader } from './UiPrimitives';
 
-type LispCat = 'all' | 'coords' | 'area' | 'survey' | 'draft' | 'text';
+type LispCat = 'all' | 'saber' | 'yqarch' | 'coords' | 'area' | 'survey' | 'draft' | 'text';
 
 interface LispItem {
   id: string;
@@ -442,10 +446,17 @@ const LISP_LIBRARY: LispItem[] = [
   },
 ];
 
-const ALL_LISPS: LispItem[] = [...LISP_LIBRARY, ...EXTRA_LISPS];
+const ALL_LISPS: LispItem[] = [
+  ...SABER_SURVEY_LISPS,
+  ...YQARCH_LISPS,
+  ...LISP_LIBRARY,
+  ...EXTRA_LISPS,
+];
 
 const LISP_CATS: Array<{ id: LispCat; label: string }> = [
   { id: 'all', label: `الكل (${ALL_LISPS.length})` },
+  { id: 'saber', label: `صابر سيرفاي (${SABER_SURVEY_LISPS.length})` },
+  { id: 'yqarch', label: `YQArch (${YQARCH_LISPS.length})` },
   { id: 'coords', label: 'الإحداثيات والترقيم' },
   { id: 'survey', label: 'المساحة والاستيراد' },
   { id: 'area', label: 'المساحات والأطوال' },
@@ -462,8 +473,10 @@ export function LispLibraryScreen({
 }) {
   const [cat, setCat] = useState<LispCat>('all');
   const [query, setQuery] = useState('');
-  const [openId, setOpenId] = useState<string>('xy-coord');
+  const [openId, setOpenId] = useState<string>('saber-sapl');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showSaberGuide, setShowSaberGuide] = useState(false);
+  const [showYqGuide, setShowYqGuide] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -495,10 +508,25 @@ export function LispLibraryScreen({
     onToast(`تم تحميل ${item.fileName}`, 'success');
   };
 
+  const downloadSuitePack = (suite: 'saber' | 'yqarch') => {
+    const items = suite === 'saber' ? SABER_SURVEY_LISPS : YQARCH_LISPS;
+    const label = suite === 'saber' ? 'Saber Survey Tools' : 'YQArch Essentials';
+    const fileName = suite === 'saber' ? 'Alaa-SaberSurvey-Pack.lsp' : 'Alaa-YQArch-Essentials.lsp';
+    const combined =
+      ';; =====================================================\n' +
+      `;; Alaa AI - ${label} (${items.length} Commands)\n` +
+      ';; Load via APPLOAD in AutoCAD / Civil 3D / ZWCAD\n' +
+      ';; =====================================================\n\n' +
+      items.map((item) => item.code).join('\n\n');
+    downloadTextFile(fileName, combined, 'text/plain;charset=utf-8');
+    onToast(`تم تحميل حزمة ${label} (${items.length} أمر) في ملف ${fileName}!`, 'success');
+  };
+
   const downloadBundle = () => {
     const combined =
       ';; =====================================================\n' +
       `;; Alaa AI - Arabic Genius Complete AutoLISP Suite (${ALL_LISPS.length})\n` +
+      ';; Includes Saber Survey + YQArch Quick Pack\n' +
       ';; Load via APPLOAD in AutoCAD / Civil 3D / ZWCAD\n' +
       ';; =====================================================\n\n' +
       ALL_LISPS.map((item) => item.code).join('\n\n');
@@ -536,6 +564,134 @@ export function LispLibraryScreen({
             <span className="font-mono text-[#7dd3fc] bg-[#141821] px-1.5 py-0.5 rounded">AP</span> داخل AutoCAD ← اختر ملف{' '}
             <span className="font-mono text-[#fae8b2]">.lsp</span> ← اضغط Load (أو أضفه في Startup Suite ليشتغل تلقائياً).
           </p>
+        </div>
+      </div>
+
+      {/* Featured Pro Suites: Saber Survey & YQArch */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        {/* Saber Survey Card */}
+        <div className="gold-card rounded-2xl p-4 border-[#e2b859]/45 space-y-3 bg-gradient-to-b from-[#171209] to-[#0b0906]">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-xl bg-[#e2b859]/15 border border-[#e2b859]/45 flex items-center justify-center shrink-0">
+              <Compass className="w-5 h-5 text-[#fae8b2]" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display font-bold text-base text-[#fae8b2]">أداة صابر سيرفاي (Saber Survey)</h2>
+              <p className="text-xs text-[#cbb88c] leading-relaxed mt-0.5">
+                أهم 7 أوامر مساحية بأسلوب Saber Survey جاهزة للتحميل المباشر (<span className="font-mono text-[#7dd3fc]" dir="ltr">SAPL, SAPP, SAPO, SABL, SABR, SAENZ, SALB</span>).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => downloadSuitePack('saber')}
+              className="gold-btn h-9 px-3 rounded-xl text-xs font-display font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>تحميل حزمة .lsp</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCat('saber');
+                setOpenId('saber-sapl');
+              }}
+              className="gold-outline-btn h-9 px-3 rounded-xl text-xs font-display font-bold cursor-pointer"
+            >
+              عرض الأوامر (7)
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSaberGuide((v) => !v)}
+              className="h-9 px-3 rounded-xl bg-[#15120c] border border-[#e2b859]/25 text-[#e8d9b5] text-xs font-display font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <span>مسار التثبيت</span>
+              {showSaberGuide ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          {showSaberGuide && (
+            <div className="rounded-xl bg-[#090c11] border border-[#e2b859]/20 p-3 space-y-1.5 text-[11px] text-[#e8d9b5]">
+              <p className="font-bold text-[#fae8b2]">طريقتان لتشغيل أداة صابر سيرفاي داخل الأوتوكاد:</p>
+              <p>1) الطريقة السريعة: حمّل ملف <span className="font-mono text-[#7dd3fc]">Alaa-SaberSurvey-Pack.lsp</span> بالأمر <span className="font-mono text-[#fae8b2]">APPLOAD</span>.</p>
+              <p>2) لتثبيت الإضافة الكاملة (إن كانت لديك ملفاتها):</p>
+              <code className="block font-mono text-[10px] text-[#86efac] bg-black/50 rounded p-2 overflow-x-auto" dir="ltr">
+                C:\ProgramData\Autodesk\ApplicationPlugins
+              </code>
+            </div>
+          )}
+        </div>
+
+        {/* YQArch Card */}
+        <div className="gold-card rounded-2xl p-4 border-[#e2b859]/45 space-y-3 bg-gradient-to-b from-[#171209] to-[#0b0906]">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-xl bg-[#e2b859]/15 border border-[#e2b859]/45 flex items-center justify-center shrink-0">
+              <Building2 className="w-5 h-5 text-[#fae8b2]" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display font-bold text-base text-[#fae8b2]">أداة YQArch المعمارية</h2>
+              <p className="text-xs text-[#cbb88c] leading-relaxed mt-0.5">
+                حزمة أوامر YQArch الأساسية كملف <span className="font-mono text-[#7dd3fc]">.lsp</span> فوري (<span className="font-mono text-[#7dd3fc]" dir="ltr">WW, AD, AW, MJ, ZB, ZZ, TW</span>) + رابط الموقع الرسمي ودليل الاختصارات.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => downloadSuitePack('yqarch')}
+              className="gold-btn h-9 px-3 rounded-xl text-xs font-display font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>تحميل بديل .lsp</span>
+            </button>
+            <a
+              href="http://www.yqarch.cn"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="gold-outline-btn h-9 px-3 rounded-xl text-xs font-display font-bold flex items-center gap-1"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>الموقع الرسمي</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                setCat('yqarch');
+                setOpenId('yq-ww');
+              }}
+              className="gold-outline-btn h-9 px-3 rounded-xl text-xs font-display font-bold cursor-pointer"
+            >
+              الأوامر (7)
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowYqGuide((v) => !v)}
+              className="h-9 px-3 rounded-xl bg-[#15120c] border border-[#e2b859]/25 text-[#e8d9b5] text-xs font-display font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <span>دليل الاختصارات</span>
+              {showYqGuide ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          {showYqGuide && (
+            <div className="rounded-xl bg-[#090c11] border border-[#e2b859]/20 p-3 space-y-2 text-[11px]">
+              <p className="text-[#86efac]">
+                لتغيير لغة إضافة YQArch الأصلية من الصينية إلى الإنجليزية اكتب داخل الأوتوكاد:{' '}
+                <span className="font-mono font-bold text-[#fae8b2] bg-black/50 px-1.5 py-0.5 rounded" dir="ltr">yq_lang</span>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                {YQARCH_CHEATSHEET.map((item) => (
+                  <div key={item.cmd} className="flex items-start gap-2 rounded-lg bg-white/[0.03] px-2 py-1">
+                    <span className="font-mono font-bold text-[#e2b859] shrink-0 min-w-[54px]" dir="ltr">{item.cmd}</span>
+                    <span className="text-[#e8d9b5] leading-snug">{item.desc}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
