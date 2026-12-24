@@ -1,7 +1,3 @@
-export const config = {
-  path: '/api/health',
-};
-
 export default async function handler(req: Request): Promise<Response> {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {

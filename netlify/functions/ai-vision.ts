@@ -1,9 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
 
-export const config = {
-  path: '/api/ai/vision',
-};
-
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
   'Cache-Control': 'no-store',
