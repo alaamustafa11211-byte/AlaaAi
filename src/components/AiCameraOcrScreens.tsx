@@ -16,6 +16,31 @@ import { SavedRecord } from '../types';
 import { downloadTextFile, shareOrCopy } from '../utils/storage';
 import { ScreenHeader } from './UiPrimitives';
 
+function compressImageDataUrl(dataUrl: string, maxDim = 1600, quality = 0.82): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      const scale = Math.min(1, maxDim / Math.max(w, h, 1));
+      const tw = Math.max(1, Math.round(w * scale));
+      const th = Math.max(1, Math.round(h * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = tw;
+      canvas.height = th;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, tw, th);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 export function CameraOcrScreen({
   mode,
   onBack,
@@ -43,6 +68,7 @@ export function CameraOcrScreen({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const cameraFileRef = useRef<HTMLInputElement | null>(null);
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -56,9 +82,13 @@ export function CameraOcrScreen({
 
   const startCamera = async () => {
     setError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      cameraFileRef.current?.click();
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
+        video: { facingMode: { ideal: 'environment' } },
         audio: false,
       });
       streamRef.current = stream;
@@ -70,32 +100,39 @@ export function CameraOcrScreen({
         }
       }, 60);
     } catch {
-      setError('تعذر فتح الكاميرا. تأكد من منح الصلاحية أو استخدم خيار رفع صورة.');
+      cameraFileRef.current?.click();
+      setError('إذا لم تفتح الكاميرا المباشرة، تأكد من السماح بصلاحية الكاميرا للمتصفح أو التقط الصورة من الخيار الذي فتح لك.');
     }
   };
 
   const capturePhoto = () => {
     const video = videoRef.current;
     if (!video) return;
+    const vw = video.videoWidth || 1280;
+    const vh = video.videoHeight || 720;
+    const scale = Math.min(1, 1600 / Math.max(vw, vh, 1));
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 1280;
-    canvas.height = video.videoHeight || 720;
+    canvas.width = Math.max(1, Math.round(vw * scale));
+    canvas.height = Math.max(1, Math.round(vh * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
     setImageData(dataUrl);
     setMimeType('image/jpeg');
+    setResult('');
+    setError('');
     stopCamera();
   };
 
   const handleFile = (file: File | undefined) => {
     if (!file) return;
-    setMimeType(file.type || 'image/jpeg');
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       if (typeof reader.result === 'string') {
-        setImageData(reader.result);
+        const compressed = await compressImageDataUrl(reader.result, 1600, 0.82);
+        setImageData(compressed);
+        setMimeType('image/jpeg');
         setResult('');
         setError('');
       }
@@ -124,7 +161,7 @@ export function CameraOcrScreen({
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        throw new Error('خدمة الذكاء الاصطناعي تتطلب خادماً مفعّلاً، بينما جميع أدوات التطبيق الأخرى تعمل مجاناً وبدون إنترنت.');
+        throw new Error('تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً. تأكد من اتصالك بالإنترنت وأن مفتاح GEMINI_API_KEY مفعّل في إعدادات الاستضافة.');
       }
       const data = await res.json();
       if (!res.ok) {
@@ -152,10 +189,20 @@ export function CameraOcrScreen({
       />
 
       <input
-        ref={fileRef}
+        ref={cameraFileRef}
         type="file"
         accept="image/*"
         capture="environment"
+        className="hidden"
+        onChange={(e) => {
+          handleFile(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
         className="hidden"
         onChange={(e) => {
           handleFile(e.target.files?.[0]);
@@ -359,7 +406,7 @@ export function AiAssistantScreen({
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        throw new Error('خدمة الذكاء الاصطناعي تتطلب خادماً مفعّلاً، بينما جميع أدوات التطبيق الأخرى تعمل مجاناً وبدون إنترنت.');
+        throw new Error('تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً. تأكد من اتصالك بالإنترنت وأن مفتاح GEMINI_API_KEY مفعّل في إعدادات الاستضافة.');
       }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'تعذر الحصول على رد.');
