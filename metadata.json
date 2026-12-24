@@ -1,0 +1,6 @@
+{
+  "name": "العبقري العربي - علاء AI",
+  "description": "تطبيق هندسي وذكاء اصطناعي متكامل باللغة العربية يشمل الكاميرا الذكية، OCR، GPS، أدوات الهندسة والمساحة، Civil Tools، ومستعرض مخططات AutoCAD.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,908 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#070707" />
+<title>العبقري العربي - علاء AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;600&family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #060605;
+    --bg-panel: #100e0a;
+    --bg-input: #0a0906;
+    --border: rgba(226,184,89,0.26);
+    --border-strong: rgba(243,215,138,0.62);
+    --gold: #e2b859;
+    --gold-light: #fae8b2;
+    --gold-deep: #a77824;
+    --text: #faf4e6;
+    --muted: #bfb191;
+    --dim: #96896d;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: "Tajawal", "Cairo", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    direction: rtl;
+    min-height: 100vh;
+    background-image:
+      radial-gradient(ellipse 80% 45% at 50% -10%, rgba(201,151,56,0.14), transparent 70%),
+      radial-gradient(ellipse 55% 40% at 15% 100%, rgba(157,113,35,0.08), transparent 70%);
+  }
+  h1,h2,h3,.disp { font-family: "Cairo", "Tajawal", sans-serif; }
+  .mono { font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; direction: ltr; }
+  .gold-text {
+    background: linear-gradient(180deg, #fae8b2 0%, #e2b859 55%, #b8852b 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .app { display: flex; min-height: 100vh; }
+  aside.sidebar {
+    width: 256px; flex-shrink: 0; background: #0a0906;
+    border-left: 1px solid var(--border); padding: 16px 12px;
+    display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; padding: 6px 8px 16px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+  .brand img, .avatar { width: 46px; height: 46px; border-radius: 14px; object-fit: cover; object-position: top; border: 2px solid rgba(226,184,89,0.75); background: #1d170c; }
+  .nav-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .nav-btn {
+    width: 100%; min-height: 42px; padding: 0 12px; border-radius: 12px;
+    border: 1px solid transparent; background: transparent; color: #ece1c6;
+    font-family: "Cairo", sans-serif; font-size: 14px; font-weight: 600;
+    display: flex; align-items: center; gap: 10px; cursor: pointer; text-align: right;
+  }
+  .nav-btn:hover { background: #17130d; }
+  .nav-btn.active { background: rgba(226,184,89,0.18); border-color: rgba(226,184,89,0.45); color: var(--gold-light); }
+  main.content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .topbar {
+    display: none; position: sticky; top: 0; z-index: 30; height: 56px;
+    padding: 0 14px; align-items: center; justify-content: space-between;
+    background: rgba(9,8,6,0.95); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+  .view-wrap { width: 100%; max-width: 1120px; margin: 0 auto; padding: 20px 16px 92px; }
+  .card {
+    background: linear-gradient(160deg, rgba(25,21,14,0.96), rgba(14,12,9,0.98));
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 18px;
+  }
+  .btn-gold {
+    background: linear-gradient(135deg, #f0cf7d 0%, #c99738 55%, #a77824 100%);
+    color: #140f05; font-family: "Cairo", sans-serif; font-weight: 700;
+    border: none; border-radius: 12px; min-height: 44px; padding: 0 18px;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    font-size: 14px; transition: transform .15s, filter .15s;
+  }
+  .btn-gold:hover { filter: brightness(1.06); }
+  .btn-gold:active { transform: scale(0.98); }
+  .btn-out {
+    background: rgba(20,17,12,0.92); border: 1px solid rgba(226,184,89,0.38);
+    color: var(--gold-light); font-family: "Cairo", sans-serif; font-weight: 600;
+    border-radius: 12px; min-height: 42px; padding: 0 14px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px;
+  }
+  .btn-out:hover { background: rgba(226,184,89,0.12); border-color: var(--border-strong); }
+  .btn-out.active { background: rgba(226,184,89,0.22); border-color: var(--gold); color: var(--gold-light); }
+  input, select, textarea {
+    width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 10px;
+    background: var(--bg-input); border: 1px solid var(--border); color: var(--text);
+    font-family: inherit; font-size: 14px;
+  }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--gold-light); box-shadow: 0 0 0 3px rgba(226,184,89,0.16); }
+  label span.lbl { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .tile {
+    background: linear-gradient(160deg, rgba(25,21,14,0.96), rgba(14,12,9,0.98));
+    border: 1px solid var(--border); border-radius: 16px; padding: 18px 12px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; min-height: 132px; cursor: pointer; color: var(--text);
+    transition: transform .16s, border-color .16s;
+  }
+  .tile:hover { border-color: var(--border-strong); transform: translateY(-2px); }
+  .tile .ico {
+    width: 50px; height: 50px; border-radius: 14px; background: #0a0906;
+    border: 1px solid rgba(226,184,89,0.28); display: flex; align-items: center;
+    justify-content: center; font-size: 24px; margin-bottom: 10px;
+  }
+  .tile strong { font-family: "Cairo", sans-serif; font-size: 14px; }
+  .tile small { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding-bottom: 14px; margin-bottom: 18px; border-bottom: 1px solid var(--border);
+  }
+  .hdr h1 { font-size: 22px; }
+  .hdr p { font-size: 12px; color: var(--muted); }
+  .stat-box { background: #0a0805; border: 1px solid rgba(226,184,89,0.26); border-radius: 12px; padding: 12px; text-align: center; }
+  .stat-box small { display: block; color: var(--muted); font-size: 11px; }
+  .stat-box strong { display: block; margin-top: 4px; color: var(--gold-light); font-size: 17px; }
+  .stack { display: flex; flex-direction: column; gap: 14px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid rgba(226,184,89,0.14); text-align: right; }
+  th { color: var(--gold); font-family: "Cairo", sans-serif; }
+  canvas#cadCanvas { width: 100%; height: 460px; display: block; background: #07090e; touch-action: none; border-radius: 12px; border: 1px solid var(--border); }
+  .bottom-nav {
+    display: none; position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+    height: 62px; background: rgba(9,8,6,0.96); backdrop-filter: blur(8px);
+    border-top: 1px solid var(--border); grid-template-columns: repeat(5, 1fr);
+  }
+  .bottom-nav button {
+    background: transparent; border: none; color: var(--muted); font-family: "Cairo", sans-serif;
+    font-size: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer;
+  }
+  .bottom-nav button.active { color: var(--gold-light); font-weight: 700; }
+  .toast {
+    position: fixed; bottom: 76px; left: 50%; transform: translateX(-50%); z-index: 90;
+    background: #1a150b; border: 1px solid var(--gold); color: var(--gold-light);
+    padding: 10px 18px; border-radius: 12px; font-size: 13px; display: none; box-shadow: 0 12px 32px rgba(0,0,0,0.65);
+  }
+  .drawer-bg { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 60; }
+  .drawer-bg.open { display: block; }
+  .drawer { position: fixed; top: 0; right: -290px; width: 270px; height: 100vh; background: #0c0a07; border-left: 1px solid var(--border); z-index: 70; padding: 14px; transition: right .2s; overflow-y: auto; }
+  .drawer.open { right: 0; }
+  .screen { display: none; }
+  .screen.active { display: block; animation: fade .2s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  @media (max-width: 960px) {
+    aside.sidebar { display: none; }
+    .topbar { display: flex; }
+    .bottom-nav { display: grid; }
+    .grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    canvas#cadCanvas { height: 370px; }
+  }
+  @media (max-width: 540px) {
+    .grid3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .grid2 { grid-template-columns: 1fr; }
+    .tile { padding: 14px 6px; min-height: 112px; }
+    .tile .ico { width: 42px; height: 42px; font-size: 20px; }
+    .tile strong { font-size: 12px; }
+  }
+  @media print {
+    aside.sidebar, .topbar, .bottom-nav, .no-print { display: none !important; }
+    body, .card { background: #fff !important; color: #111 !important; border-color: #ccc !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Desktop Sidebar -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="avatar" style="display:flex;align-items:center;justify-content:center;font-family:Cairo;font-weight:800;color:#fae8b2;font-size:20px;">ع</div>
+      <div>
+        <div class="disp gold-text" style="font-weight:800;font-size:16px;">العبقري العربي</div>
+        <div class="disp" style="font-size:12px;color:var(--gold);">علاء AI</div>
+      </div>
+    </div>
+    <div class="nav-list" id="sideNav"></div>
+    <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:10px;text-align:center;font-size:12px;color:var(--gold);">
+      المطور / علاء
+    </div>
+  </aside>
+
+  <!-- Main -->
+  <main class="content">
+    <header class="topbar">
+      <button class="btn-out" style="min-height:40px;padding:0 10px;" onclick="toggleDrawer(true)">☰</button>
+      <div class="disp gold-text" style="font-weight:800;font-size:16px;">العبقري العربي - علاء AI</div>
+      <button class="btn-out" style="min-height:40px;padding:0 10px;" onclick="go('features')">★</button>
+    </header>
+
+    <div class="view-wrap">
+      <!-- HOME -->
+      <section class="screen active" id="scr-home">
+        <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:16px;">
+          <div>
+            <h1 class="gold-text" style="font-size:24px;">مرحباً بك يا علاء</h1>
+            <p style="color:var(--muted);font-size:13px;margin-top:4px;">كل أدوات الهندسة، AutoCAD، GPS الدقيق ومحول SDR في ملف واحد يعمل مباشرة.</p>
+          </div>
+          <svg width="56" height="56" viewBox="0 0 80 80" fill="none">
+            <polygon points="40,8 68,24 68,56 40,72 12,56 12,24" fill="#14110b" stroke="#e2b859" stroke-width="2.5"/>
+            <text x="40" y="47" text-anchor="middle" fill="#fae8b2" font-family="Cairo" font-weight="800" font-size="22">AI</text>
+          </svg>
+        </div>
+
+        <div class="grid3" style="margin-bottom:16px;">
+          <button class="tile" onclick="go('gps')"><div class="ico">📍</div><strong>GPS / SDR</strong><small>موقع دقيق وتحويل</small></button>
+          <button class="tile" onclick="go('autocad')"><div class="ico" style="color:#ef4444;font-weight:800;">A</div><strong>AutoCAD</strong><small>رسم وتعديل وحفظ</small></button>
+          <button class="tile" onclick="go('eng')"><div class="ico">⛑️</div><strong>قسم الهندسة</strong><small>مساحة وكميات ومناسيب</small></button>
+          <button class="tile" onclick="go('civil')"><div class="ico">🧭</div><strong>Civil Tools</strong><small>حفر وطرق وشبكات</small></button>
+          <button class="tile" onclick="go('area')"><div class="ico">📐</div><strong>حساب مساحة</strong><small>مخطط هندسي حي</small></button>
+          <button class="tile" onclick="go('units')"><div class="ico">🔁</div><strong>تحويل وحدات</strong><small>طول ومساحة ووزن</small></button>
+          <button class="tile" onclick="go('boq')"><div class="ico">🏗️</div><strong>حصر كميات</strong><small>خرسانة وحديد ومباني</small></button>
+          <button class="tile" onclick="go('files')"><div class="ico">📁</div><strong>ملفاتي</strong><small>المخططات والنتائج</small></button>
+          <button class="tile" onclick="go('about')"><div class="ico">★</div><strong>حول التطبيق</strong><small>المميزات والتواصل</small></button>
+        </div>
+
+        <button class="btn-gold" style="width:100%;justify-content:space-between;" onclick="go('about')">
+          <span>المطور / علاء</span>
+          <span class="mono">&lt;/&gt;</span>
+        </button>
+      </section>
+
+      <!-- ENGINEERING -->
+      <section class="screen" id="scr-eng">
+        <div class="hdr"><div><h1 class="gold-text">قسم الهندسة</h1><p>الأدوات المساحية والإنشائية الكاملة</p></div><button class="btn-out" onclick="go('home')">رجوع</button></div>
+        <div class="grid2">
+          <button class="tile" onclick="go('area')"><div class="ico">📐</div><strong>حساب مساحة</strong><small>مستطيل، مثلث، دائرة، شبه منحرف</small></button>
+          <button class="tile" onclick="go('units')"><div class="ico">🔁</div><strong>تحويل وحدات</strong><small>طول - مساحة - وزن - حجم</small></button>
+          <button class="tile" onclick="go('boq')"><div class="ico">🧱</div><strong>حصر كميات</strong><small>خرسانة - حديد تسليح - مباني</small></button>
+          <button class="tile" onclick="go('levels')"><div class="ico">📈</div><strong>مناسيب</strong><small>ميزان القامة وفرق المناسيب</small></button>
+          <button class="tile" onclick="go('gps')"><div class="ico">🛰️</div><strong>GPS ومحول SDR</strong><small>WGS84 / UTM / SDR33 / DXF / KML</small></button>
+          <button class="tile" onclick="go('pdf')"><div class="ico">📄</div><strong>تقارير PDF</strong><small>طباعة وحفظ تقرير هندسي</small></button>
+        </div>
+      </section>
+
+      <!-- AREA CALCULATOR -->
+      <section class="screen" id="scr-area">
+        <div class="hdr"><div><h1 class="gold-text">حساب مساحة</h1><p>مخطط هندسي ديناميكي + وحدات فدان/قيراط/سهم</p></div><button class="btn-out" onclick="go('eng')">رجوع</button></div>
+        <div class="stack">
+          <div class="card">
+            <svg id="areaSvg" viewBox="0 0 380 180" style="width:100%;height:190px;background:#090805;border-radius:12px;border:1px solid var(--border);"></svg>
+          </div>
+          <div class="card stack">
+            <div class="grid2">
+              <label><span class="lbl">الطول (م)</span><input type="number" id="areaL" value="10" step="any" class="mono" oninput="calcArea()" /></label>
+              <label><span class="lbl">العرض (م)</span><input type="number" id="areaW" value="5" step="any" class="mono" oninput="calcArea()" /></label>
+            </div>
+            <div class="grid4" id="areaResults"></div>
+            <div class="row">
+              <button class="btn-gold" style="flex:1;" onclick="saveAreaRec()">حفظ النتيجة في ملفاتي</button>
+              <button class="btn-out" onclick="copyText(document.getElementById('areaOutSummary').innerText)">نسخ</button>
+            </div>
+            <div id="areaOutSummary" style="display:none;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- UNIT CONVERTER -->
+      <section class="screen" id="scr-units">
+        <div class="hdr"><div><h1 class="gold-text">تحويل وحدات</h1><p>الطول، المساحة، الوزن، والحجم</p></div><button class="btn-out" onclick="go('eng')">رجوع</button></div>
+        <div class="card stack">
+          <div class="row">
+            <button class="btn-out active" onclick="setUnitCat('length', this)">الطول</button>
+            <button class="btn-out" onclick="setUnitCat('area', this)">المساحة</button>
+            <button class="btn-out" onclick="setUnitCat('weight', this)">الوزن</button>
+            <button class="btn-out" onclick="setUnitCat('volume', this)">الحجم</button>
+          </div>
+          <div class="grid3">
+            <label><span class="lbl">القيمة</span><input type="number" id="uVal" value="10" step="any" class="mono" oninput="calcUnits()" /></label>
+            <label><span class="lbl">من</span><select id="uFrom" onchange="calcUnits()"></select></label>
+            <label><span class="lbl">إلى</span><select id="uTo" onchange="calcUnits()"></select></label>
+          </div>
+          <div class="stat-box"><small>النتيجة</small><strong id="uOut" class="mono">0</strong></div>
+        </div>
+      </section>
+
+      <!-- BOQ -->
+      <section class="screen" id="scr-boq">
+        <div class="hdr"><div><h1 class="gold-text">حصر كميات</h1><p>حساب الخرسانة وحديد التسليح</p></div><button class="btn-out" onclick="go('eng')">رجوع</button></div>
+        <div class="card stack">
+          <h3 style="color:var(--gold);">حصر الخرسانة</h3>
+          <div class="grid2">
+            <label><span class="lbl">حجم الخرسانة (م³)</span><input type="number" id="bVol" value="25" class="mono" oninput="calcBoq()" /></label>
+            <label><span class="lbl">شكائر الأسمنت / م³</span><select id="bMix" onchange="calcBoq()"><option value="6">6 شكائر (300 كجم)</option><option value="7" selected>7 شكائر (350 كجم)</option><option value="8">8 شكائر (400 كجم)</option></select></label>
+          </div>
+          <div class="grid4" id="bConcOut"></div>
+        </div>
+        <div class="card stack" style="margin-top:14px;">
+          <h3 style="color:var(--gold);">حصر حديد التسليح (D² / 162)</h3>
+          <div class="grid3">
+            <label><span class="lbl">القطر (مم)</span><select id="rDia" onchange="calcBoq()"><option>8</option><option>10</option><option>12</option><option selected>16</option><option>20</option><option>25</option></select></label>
+            <label><span class="lbl">طول السيخ (م)</span><input type="number" id="rLen" value="12" class="mono" oninput="calcBoq()" /></label>
+            <label><span class="lbl">العدد</span><input type="number" id="rCnt" value="100" class="mono" oninput="calcBoq()" /></label>
+          </div>
+          <div class="grid2" id="bRebarOut"></div>
+        </div>
+      </section>
+
+      <!-- LEVELS -->
+      <section class="screen" id="scr-levels">
+        <div class="hdr"><div><h1 class="gold-text">مناسيب (HI)</h1><p>ميزان القامة والتحقق الحسابي</p></div><button class="btn-out" onclick="go('eng')">رجوع</button></div>
+        <div class="card stack">
+          <div class="row">
+            <label style="width:200px;"><span class="lbl">منسوب الروبير BM</span><input type="number" id="bmRl" value="100.00" step="0.001" class="mono" oninput="renderLevels()" /></label>
+            <button class="btn-out" onclick="addLvlRow()">+ إضافة نقطة</button>
+          </div>
+          <div style="overflow-x:auto;"><table id="lvlTable"></table></div>
+          <div id="lvlCheck" class="stat-box"></div>
+        </div>
+      </section>
+
+      <!-- CIVIL -->
+      <section class="screen" id="scr-civil">
+        <div class="hdr"><div><h1 class="gold-text">Civil Tools</h1><p>حفر وردم، هيدروليكا الشبكات، ومنحنيات الطرق</p></div><button class="btn-out" onclick="go('home')">رجوع</button></div>
+        <div class="stack">
+          <div class="card stack">
+            <h3 style="color:var(--gold);">حفر وردم (الطريقة المنشورية)</h3>
+            <div class="grid4">
+              <label><span class="lbl">الطول (م)</span><input type="number" id="ewL" value="40" class="mono" oninput="calcCivil()" /></label>
+              <label><span class="lbl">العرض (م)</span><input type="number" id="ewW" value="12" class="mono" oninput="calcCivil()" /></label>
+              <label><span class="lbl">العمق (م)</span><input type="number" id="ewD" value="2.5" step="0.1" class="mono" oninput="calcCivil()" /></label>
+              <label><span class="lbl">الميل Z</span><input type="number" id="ewZ" value="0.5" step="0.1" class="mono" oninput="calcCivil()" /></label>
+            </div>
+            <div class="grid3" id="ewOut"></div>
+          </div>
+          <div class="card stack">
+            <h3 style="color:var(--gold);">شبكات الصرف (معادلة ماننج)</h3>
+            <div class="grid3">
+              <label><span class="lbl">القطر (مم)</span><input type="number" id="pD" value="300" class="mono" oninput="calcCivil()" /></label>
+              <label><span class="lbl">الميل (%)</span><input type="number" id="pS" value="0.5" step="0.05" class="mono" oninput="calcCivil()" /></label>
+              <label><span class="lbl">معامل ماننج n</span><input type="number" id="pN" value="0.013" step="0.001" class="mono" oninput="calcCivil()" /></label>
+            </div>
+            <div class="grid2" id="pOut"></div>
+          </div>
+          <div class="card stack">
+            <h3 style="color:var(--gold);">المنحنى الأفقي للطرق</h3>
+            <div class="grid2">
+              <label><span class="lbl">نصف القطر R (م)</span><input type="number" id="cR" value="250" class="mono" oninput="calcCivil()" /></label>
+              <label><span class="lbl">زاوية الانحراف Δ (°)</span><input type="number" id="cDel" value="32" class="mono" oninput="calcCivil()" /></label>
+            </div>
+            <div class="grid3" id="cOut"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AUTOCAD STUDIO -->
+      <section class="screen" id="scr-autocad">
+        <div class="hdr">
+          <div><h1 class="gold-text">AutoCAD Studio</h1><p>رسم، تعديل، طبقات، أوامر، فتح وحفظ DXF / PNG مباشر للهاتف</p></div>
+          <div class="row">
+            <label class="btn-out" style="cursor:pointer;">فتح DXF<input type="file" accept=".dxf,.DXF" style="display:none;" onchange="openDxfFile(event)" /></label>
+            <button class="btn-gold" onclick="saveCadDxf()">حفظ DXF للهاتف</button>
+            <button class="btn-out" onclick="saveCadPng()">PNG</button>
+          </div>
+        </div>
+        <div class="card stack">
+          <div class="row" id="cadToolsBar"></div>
+          <div class="row">
+            <button class="btn-out" onclick="cadUndo()">تراجع</button>
+            <button class="btn-out" id="btnSnap" onclick="cadToggleSnap()">Snap 0.5m</button>
+            <button class="btn-out" id="btnOrtho" onclick="cadToggleOrtho()">Ortho 90°</button>
+            <button class="btn-out" onclick="cadZoom(1.25)">+</button>
+            <button class="btn-out" onclick="cadZoom(0.8)">-</button>
+            <button class="btn-out" onclick="cadFit()">ملاءمة</button>
+            <button class="btn-out" onclick="cadLoadSample()">نموذج فيلا</button>
+            <button class="btn-out" onclick="cadClear()">جديد</button>
+          </div>
+          <canvas id="cadCanvas"></canvas>
+          <div class="row" style="justify-content:space-between;font-size:12px;">
+            <span class="mono" id="cadCoords" style="color:var(--gold-light);">X: 0.00 | Y: 0.00</span>
+            <span id="cadStatus" style="color:var(--muted);">جاهز للرسم</span>
+          </div>
+          <form onsubmit="runCadCmd(event)" class="row" style="direction:ltr;">
+            <span class="mono" style="color:var(--gold);font-size:12px;">COMMAND:</span>
+            <input id="cadCmd" class="mono" placeholder="L 0,0 10,5 | C 5,5 3 | REC 0,0 8,6 | Z | U | SAVE" style="flex:1;" />
+            <button type="submit" class="btn-out">RUN</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- GPS & SDR SUITE -->
+      <section class="screen" id="scr-gps">
+        <div class="hdr"><div><h1 class="gold-text">GPS الدقيق ومحول SDR</h1><p>متوسط مرجّح للدقة القصوى + تحويل Sokkia SDR33 لجميع الصيغ</p></div><button class="btn-out" onclick="go('home')">رجوع</button></div>
+        <div class="stack">
+          <div class="card stack">
+            <div class="row" style="justify-content:space-between;">
+              <h3 style="color:var(--gold);">GPS عالي الدقة (WGS84 & UTM)</h3>
+              <div class="row">
+                <button class="btn-gold" id="gpsStartBtn" onclick="toggleGps()">بدء الرصد الدقيق</button>
+                <button class="btn-out" onclick="saveGpsPt()">حفظ النقطة</button>
+              </div>
+            </div>
+            <div class="grid4">
+              <div class="stat-box"><small>Lat</small><strong id="gLat" class="mono">---</strong></div>
+              <div class="stat-box"><small>Lng</small><strong id="gLng" class="mono">---</strong></div>
+              <div class="stat-box"><small>UTM Easting</small><strong id="gE" class="mono">---</strong></div>
+              <div class="stat-box"><small>الدقة (±م)</small><strong id="gAcc" class="mono">---</strong></div>
+            </div>
+            <div class="stat-box"><small>UTM Northing / Zone</small><strong id="gN" class="mono">---</strong></div>
+          </div>
+
+          <div class="card stack">
+            <div class="row" style="justify-content:space-between;">
+              <h3 style="color:var(--gold);">محول ملفات المساحة SDR بكل الصيغ</h3>
+              <label class="btn-gold" style="cursor:pointer;">فتح SDR / CSV / TXT<input type="file" accept=".sdr,.SDR,.csv,.txt" style="display:none;" onchange="importSdr(event)" /></label>
+            </div>
+            <div class="grid3">
+              <label><span class="lbl">نطاق UTM Zone</span><input type="number" id="sdrZone" value="36" min="1" max="60" class="mono" /></label>
+              <label><span class="lbl">نصف الكرة</span><select id="sdrHemi"><option value="N">شمال N</option><option value="S">جنوب S</option></select></label>
+              <button class="btn-out" style="align-self:end;" onclick="sdrSwap()">تبديل E ↔ N</button>
+            </div>
+            <div class="row">
+              <button class="btn-gold" onclick="exportSdrFmt('sdr')">Sokkia SDR33</button>
+              <button class="btn-out" onclick="exportSdrFmt('dxf')">AutoCAD DXF</button>
+              <button class="btn-out" onclick="exportSdrFmt('csv_pnezd')">CSV (PNEZD)</button>
+              <button class="btn-out" onclick="exportSdrFmt('csv_penzd')">CSV (PENZD)</button>
+              <button class="btn-out" onclick="exportSdrFmt('txt')">TXT (Tab)</button>
+              <button class="btn-out" onclick="exportSdrFmt('kml')">Google Earth KML</button>
+              <button class="btn-out" onclick="exportSdrFmt('geojson')">GeoJSON</button>
+              <button class="btn-out" onclick="openSdrInCad()">فتح في AutoCAD</button>
+            </div>
+            <div style="overflow-x:auto;"><table id="sdrTable"></table></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FILES -->
+      <section class="screen" id="scr-files">
+        <div class="hdr"><div><h1 class="gold-text">ملفاتي</h1><p>جميع النتائج المحفوظة محلياً في المتصفح</p></div><button class="btn-out" onclick="exportBackup()">نسخة احتياطية</button></div>
+        <div class="card" id="filesList"></div>
+      </section>
+
+      <!-- PDF -->
+      <section class="screen" id="scr-pdf">
+        <div class="hdr no-print"><div><h1 class="gold-text">تقارير PDF</h1><p>جاهز للطباعة والحفظ كملف PDF</p></div><button class="btn-gold" onclick="window.print()">طباعة / PDF</button></div>
+        <div class="card" id="pdfBody"></div>
+      </section>
+
+      <!-- FEATURES -->
+      <section class="screen" id="scr-features">
+        <div class="hdr"><div><h1 class="gold-text">مميزات التطبيق</h1></div><button class="btn-out" onclick="go('home')">رجوع</button></div>
+        <div class="card stack">
+          <div>✔ واجهة عربية فخمة بالأسود والذهبي متجاوبة مع الهواتف والكمبيوتر</div>
+          <div>✔ AutoCAD Studio متكامل: رسم، تعديل، أوامر COMMAND، فتح وحفظ DXF و PNG</div>
+          <div>✔ GPS عالي الدقة بالمتوسط الحسابي المرجّح وحساب WGS84 و UTM</div>
+          <div>✔ محول Sokkia SDR33 لجميع الصيغ: SDR, DXF, CSV, TXT, KML, GeoJSON</div>
+          <div>✔ حاسبات هندسية ومدنية شاملة: مساحات، كميات، مناسيب، حفر وردم، طرق، شبكات</div>
+          <div>✔ حفظ محلي دائم وتقارير PDF بدون أي رقم سري</div>
+        </div>
+      </section>
+
+      <!-- ABOUT -->
+      <section class="screen" id="scr-about">
+        <div class="hdr"><div><h1 class="gold-text">حول التطبيق</h1></div><button class="btn-out" onclick="go('home')">رجوع</button></div>
+        <div class="card" style="text-align:center;padding:30px 20px;">
+          <div class="avatar" style="width:92px;height:92px;border-radius:50%;margin:0 auto 14px;display:flex;align-items:center;justify-content:center;font-family:Cairo;font-weight:800;font-size:34px;color:#fae8b2;">ع</div>
+          <h2 class="gold-text" style="font-size:26px;">العبقري العربي - علاء AI</h2>
+          <p class="mono" style="color:var(--gold);margin:6px 0;">نسخة 1.0.0</p>
+          <p style="color:var(--muted);font-size:14px;">المطور والمصمم: علاء (ثابت غير قابل للتعديل)</p>
+          <p style="color:var(--dim);font-size:12px;margin-top:14px;">جميع الحقوق محفوظة © 2026 العبقري العربي - علاء AI</p>
+        </div>
+      </section>
+    </div>
+
+    <nav class="bottom-nav">
+      <button class="active" onclick="go('home')" id="bn-home"><span>🏠</span><span>الرئيسية</span></button>
+      <button onclick="go('eng')" id="bn-eng"><span>⛑️</span><span>الهندسة</span></button>
+      <button onclick="go('autocad')" id="bn-autocad"><span style="color:#ef4444;font-weight:800;">A</span><span>AutoCAD</span></button>
+      <button onclick="go('gps')" id="bn-gps"><span>📍</span><span>GPS/SDR</span></button>
+      <button onclick="toggleDrawer(true)"><span>☰</span><span>المزيد</span></button>
+    </nav>
+  </main>
+</div>
+
+<div class="drawer-bg" id="drawerBg" onclick="toggleDrawer(false)"></div>
+<div class="drawer" id="drawer">
+  <div class="row" style="justify-content:space-between;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);">
+    <strong class="gold-text disp">العبقري العربي - علاء AI</strong>
+    <button class="btn-out" style="min-height:34px;padding:0 10px;" onclick="toggleDrawer(false)">✕</button>
+  </div>
+  <div id="drawerNav" class="nav-list"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const NAV_ITEMS = [
+  ['home','الرئيسية'],['autocad','AutoCAD Studio'],['gps','GPS ومحول SDR'],
+  ['eng','قسم الهندسة'],['civil','Civil Tools'],['area','حساب مساحة'],
+  ['units','تحويل وحدات'],['boq','حصر كميات'],['levels','مناسيب'],
+  ['pdf','تقارير PDF'],['files','ملفاتي'],['features','المميزات'],['about','حول التطبيق']
+];
+
+let RECORDS = JSON.parse(localStorage.getItem('alaa_single_records') || '[]');
+function toast(msg){
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(window._tt); window._tt = setTimeout(()=> el.style.display = 'none', 2800);
+}
+function dl(name, content, mime='text/plain;charset=utf-8'){
+  const b = new Blob([content], {type:mime});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click();
+  setTimeout(()=> URL.revokeObjectURL(a.href), 2000);
+}
+function copyText(t){ navigator.clipboard?.writeText(t); toast('تم النسخ بنجاح.'); }
+function saveRec(title, summary, details){
+  RECORDS.unshift({title, summary, details, at: new Date().toLocaleString('ar-EG')});
+  localStorage.setItem('alaa_single_records', JSON.stringify(RECORDS));
+  toast('تم الحفظ في ملفاتي.');
+}
+function toggleDrawer(open){
+  document.getElementById('drawerBg').classList.toggle('open', open);
+  document.getElementById('drawer').classList.toggle('open', open);
+}
+function buildNav(){
+  const html = NAV_ITEMS.map(([id,lbl])=>`<button class="nav-btn" data-scr="${id}" onclick="go('${id}')">${lbl}</button>`).join('');
+  document.getElementById('sideNav').innerHTML = html;
+  document.getElementById('drawerNav').innerHTML = html;
+}
+function go(id){
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  const target = document.getElementById('scr-'+id);
+  if(target) target.classList.add('active');
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.scr === id));
+  document.querySelectorAll('.bottom-nav button').forEach(b => b.classList.toggle('active', b.id === 'bn-'+id));
+  toggleDrawer(false);
+  if(id === 'autocad') setTimeout(cadFit, 40);
+  if(id === 'files') renderFiles();
+  if(id === 'pdf') renderPdf();
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+
+// AREA
+function calcArea(){
+  const L = Math.max(0, parseFloat(areaL.value)||0);
+  const W = Math.max(0, parseFloat(areaW.value)||0);
+  const A = L*W, P = 2*(L+W);
+  const fTot = A/4200.833, f = Math.floor(fTot), qTot = (fTot-f)*24, q = Math.floor(qTot), s = (qTot-q)*24;
+  areaResults.innerHTML = `
+    <div class="stat-box"><small>المساحة</small><strong class="mono">${A.toFixed(2)} m²</strong></div>
+    <div class="stat-box"><small>المحيط</small><strong class="mono">${P.toFixed(2)} m</strong></div>
+    <div class="stat-box"><small>فدان / قيراط</small><strong class="mono">${f}F / ${q}Q</strong></div>
+    <div class="stat-box"><small>سهم</small><strong class="mono">${s.toFixed(1)}</strong></div>`;
+  areaOutSummary.innerText = `المساحة: ${A.toFixed(2)} م² | المحيط: ${P.toFixed(2)} م`;
+  areaSvg.innerHTML = `
+    <rect x="85" y="45" width="210" height="100" fill="rgba(226,184,89,0.1)" stroke="#e2b859" stroke-width="2.4"/>
+    <text x="190" y="34" text-anchor="middle" fill="#fae8b2" font-size="13" font-family="IBM Plex Mono">L = ${L.toFixed(2)} m</text>
+    <text x="42" y="99" text-anchor="middle" fill="#fae8b2" font-size="12" font-family="IBM Plex Mono">W = ${W.toFixed(2)}</text>
+    <text x="190" y="100" text-anchor="middle" fill="#f3d78a" font-size="17" font-family="IBM Plex Mono" font-weight="600">${A.toFixed(2)} m²</text>`;
+}
+function saveAreaRec(){ saveRec('حساب مساحة', areaOutSummary.innerText, `L=${areaL.value}m, W=${areaW.value}m`); }
+
+// UNITS
+const UDEFS = {
+  length: [['m','متر',1],['cm','سم',0.01],['mm','مم',0.001],['km','كم',1000],['ft','قدم',0.3048],['in','بوصة',0.0254]],
+  area: [['m2','م²',1],['ha','هكتار',10000],['fed','فدان',4200.833],['qir','قيراط',175.035],['dun','دونم',1000],['ft2','قدم²',0.092903]],
+  weight: [['kg','كجم',1],['g','جرام',0.001],['ton','طن',1000],['lb','رطل',0.453592]],
+  volume: [['m3','م³',1],['l','لتر',0.001],['ft3','قدم³',0.028317],['gal','جالون',0.003785]]
+};
+let curUnitCat = 'length';
+function setUnitCat(cat, btn){
+  curUnitCat = cat;
+  btn.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  const opts = UDEFS[cat].map(([id,n])=>`<option value="${id}">${n}</option>`).join('');
+  uFrom.innerHTML = opts; uTo.innerHTML = opts;
+  uTo.selectedIndex = 1; calcUnits();
+}
+function calcUnits(){
+  const list = UDEFS[curUnitCat];
+  const f = list.find(x=>x[0]===uFrom.value) || list[0];
+  const t = list.find(x=>x[0]===uTo.value) || list[0];
+  const res = ((parseFloat(uVal.value)||0) * f[2]) / t[2];
+  uOut.textContent = res.toFixed(4) + ' ' + t[1];
+}
+
+// BOQ
+function calcBoq(){
+  const v = parseFloat(bVol.value)||0, m = parseFloat(bMix.value)||7;
+  bConcOut.innerHTML = `
+    <div class="stat-box"><small>أسمنت</small><strong class="mono">${Math.ceil(v*m)}</strong></div>
+    <div class="stat-box"><small>رمل م³</small><strong class="mono">${(v*0.4).toFixed(2)}</strong></div>
+    <div class="stat-box"><small>زلط م³</small><strong class="mono">${(v*0.8).toFixed(2)}</strong></div>
+    <div class="stat-box"><small>ماء لتر</small><strong class="mono">${Math.round(v*m*25)}</strong></div>`;
+  const d = parseFloat(rDia.value)||16, l = parseFloat(rLen.value)||12, c = parseFloat(rCnt.value)||0;
+  const uw = (d*d)/162, tot = uw*l*c;
+  bRebarOut.innerHTML = `
+    <div class="stat-box"><small>الوزن بالكيلو</small><strong class="mono">${tot.toFixed(2)} kg</strong></div>
+    <div class="stat-box"><small>الوزن بالطن</small><strong class="mono">${(tot/1000).toFixed(3)} t</strong></div>`;
+}
+
+// LEVELS
+let LVLS = [{st:'BM-1',bs:'1.425',fs:''},{st:'PT-1',bs:'',fs:'1.850'},{st:'PT-2',bs:'1.610',fs:'1.210'},{st:'PT-3',bs:'',fs:'2.040'}];
+function addLvlRow(){ LVLS.push({st:'PT-'+LVLS.length,bs:'',fs:'1.500'}); renderLevels(); }
+function renderLevels(){
+  const bm = parseFloat(bmRl.value)||100;
+  let hi = bm, sumBs=0, sumFs=0;
+  const rows = LVLS.map((r,i)=>{
+    const bs = r.bs!==''?parseFloat(r.bs)||0:null;
+    const fs = r.fs!==''?parseFloat(r.fs)||0:null;
+    if(bs!==null) sumBs+=bs; if(fs!==null) sumFs+=fs;
+    let rl = bm;
+    if(i===0){ rl=bm; hi=rl+(bs||0); } else { rl = fs!==null? hi-fs : hi; if(bs!==null) hi=rl+bs; }
+    return `<tr>
+      <td><input value="${r.st}" onchange="LVLS[${i}].st=this.value" class="mono" style="width:82px;min-height:34px;"/></td>
+      <td><input type="number" step="0.001" value="${r.bs}" onchange="LVLS[${i}].bs=this.value;renderLevels()" class="mono" style="width:86px;min-height:34px;"/></td>
+      <td class="mono">${bs!==null?hi.toFixed(3):'-'}</td>
+      <td><input type="number" step="0.001" value="${r.fs}" onchange="LVLS[${i}].fs=this.value;renderLevels()" class="mono" style="width:86px;min-height:34px;"/></td>
+      <td class="mono" style="color:var(--gold-light);font-weight:700;">${rl.toFixed(3)}</td></tr>`;
+  }).join('');
+  lvlTable.innerHTML = `<thead><tr><th>النقطة</th><th>BS</th><th>HI</th><th>FS</th><th>RL</th></tr></thead><tbody>${rows}</tbody>`;
+  lvlCheck.innerHTML = `<small>مجموع BS - FS</small><strong class="mono">${(sumBs-sumFs).toFixed(3)} m</strong>`;
+}
+
+// CIVIL
+function calcCivil(){
+  const L=+ewL.value||0, W=+ewW.value||0, D=+ewD.value||0, Z=+ewZ.value||0;
+  const vol = (D/6)*(L*W + 4*(L+Z*D)*(W+Z*D) + (L+2*Z*D)*(W+2*Z*D));
+  ewOut.innerHTML = `
+    <div class="stat-box"><small>الحجم الصافي</small><strong class="mono">${vol.toFixed(2)} m³</strong></div>
+    <div class="stat-box"><small>بعد الانتفاش 20%</small><strong class="mono">${(vol*1.2).toFixed(2)} m³</strong></div>
+    <div class="stat-box"><small>قلابات 16م³</small><strong class="mono">${Math.ceil(vol*1.2/16)}</strong></div>`;
+  const Dm=(+pD.value||300)/1000, S=(+pS.value||0.5)/100, n=+pN.value||0.013;
+  const v = (1/n)*Math.pow(Dm/4,2/3)*Math.sqrt(S), q = (Math.PI*Dm*Dm/4)*v*1000;
+  pOut.innerHTML = `
+    <div class="stat-box"><small>السرعة</small><strong class="mono">${v.toFixed(2)} m/s</strong></div>
+    <div class="stat-box"><small>التصرف</small><strong class="mono">${q.toFixed(2)} L/s</strong></div>`;
+  const R=+cR.value||250, rad=(+cDel.value||32)*Math.PI/180;
+  cOut.innerHTML = `
+    <div class="stat-box"><small>المماس T</small><strong class="mono">${(R*Math.tan(rad/2)).toFixed(2)} m</strong></div>
+    <div class="stat-box"><small>طول القوس L</small><strong class="mono">${(R*rad).toFixed(2)} m</strong></div>
+    <div class="stat-box"><small>الخارجية E</small><strong class="mono">${(R*(1/Math.cos(rad/2)-1)).toFixed(2)} m</strong></div>`;
+}
+
+// AUTOCAD STUDIO
+const SAMPLE_ENTS = [
+  {type:'POLY',layer:'WALLS',closed:true,pts:[{x:0,y:0},{x:16,y:0},{x:16,y:11},{x:0,y:11}]},
+  {type:'LINE',layer:'WALLS',x1:6.2,y1:0,x2:6.2,y2:6.5},
+  {type:'LINE',layer:'WALLS',x1:11,y1:0,x2:11,y2:11},
+  {type:'LINE',layer:'WALLS',x1:0,y1:6.5,x2:11,y2:6.5},
+  {type:'CIRCLE',layer:'COLUMNS',cx:6.2,cy:6.5,r:0.35},
+  {type:'CIRCLE',layer:'FURNITURE',cx:3.1,cy:3.2,r:1.2},
+  {type:'TEXT',layer:'LABELS',x:1.5,y:3.1,h:0.6,text:'MAJLIS'},
+  {type:'TEXT',layer:'LABELS',x:7.3,y:3.1,h:0.6,text:'LIVING'},
+  {type:'TEXT',layer:'LABELS',x:12,y:5.5,h:0.6,text:'MASTER'}
+];
+let cadEnts = JSON.parse(JSON.stringify(SAMPLE_ENTS)), cadUndoStack = [];
+let cadTool = 'pan', cadSnap = true, cadOrtho = false, cadView = {s:30, ox:0, oy:0};
+let cadDraft = null, cadPan = null, cadCursor = {x:0,y:0};
+const CAD_TOOLS = [['pan','تحريك'],['line','خط'],['rect','مستطيل'],['circle','دائرة'],['point','نقطة'],['text','نص'],['dim','بُعد'],['dist','مسافة'],['erase','حذف']];
+function renderCadTools(){
+  cadToolsBar.innerHTML = CAD_TOOLS.map(([id,l])=>`<button class="btn-out ${cadTool===id?'active':''}" onclick="cadTool='${id}';cadDraft=null;renderCadTools();">${l}</button>`).join('');
+}
+function cadPush(e){ cadUndoStack.push(JSON.stringify(cadEnts)); cadEnts.push(e); cadDraw(); }
+function cadUndo(){ if(cadUndoStack.length){ cadEnts = JSON.parse(cadUndoStack.pop()); cadDraw(); } }
+function cadToggleSnap(){ cadSnap=!cadSnap; btnSnap.textContent = cadSnap?'Snap 0.5m':'Snap OFF'; btnSnap.classList.toggle('active', cadSnap); }
+function cadToggleOrtho(){ cadOrtho=!cadOrtho; btnOrtho.classList.toggle('active', cadOrtho); }
+function cadZoom(f){ cadView.s = Math.max(1, Math.min(300, cadView.s*f)); cadDraw(); }
+function cadClear(){ cadUndoStack.push(JSON.stringify(cadEnts)); cadEnts=[]; cadDraw(); }
+function cadLoadSample(){ cadEnts = JSON.parse(JSON.stringify(SAMPLE_ENTS)); cadFit(); }
+function cadFit(){
+  const c = document.getElementById('cadCanvas'); if(!c) return;
+  const r = c.getBoundingClientRect(); const w = r.width||640, h = r.height||400;
+  let minX=1e9,minY=1e9,maxX=-1e9,maxY=-1e9;
+  const g=(x,y)=>{if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;};
+  cadEnts.forEach(e=>{
+    if(e.type==='LINE'){g(e.x1,e.y1);g(e.x2,e.y2);}
+    else if(e.type==='CIRCLE'){g(e.cx-e.r,e.cy-e.r);g(e.cx+e.r,e.cy+e.r);}
+    else if(e.type==='POLY') e.pts.forEach(p=>g(p.x,p.y));
+    else if(e.type==='POINT'||e.type==='TEXT') g(e.x,e.y);
+  });
+  if(!isFinite(minX)){minX=0;minY=0;maxX=20;maxY=14;}
+  const sx=Math.max(1,maxX-minX), sy=Math.max(1,maxY-minY);
+  cadView.s = Math.min((w-60)/sx,(h-60)/sy);
+  cadView.ox = -((minX+maxX)/2)*cadView.s;
+  cadView.oy = ((minY+maxY)/2)*cadView.s;
+  cadDraw();
+}
+function cadDraw(){
+  const c = document.getElementById('cadCanvas'); if(!c) return;
+  const r = c.getBoundingClientRect(); const dpr = window.devicePixelRatio||1;
+  c.width = Math.max(300, r.width*dpr); c.height = Math.max(240, r.height*dpr);
+  const ctx = c.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0);
+  const w=r.width, h=r.height, cx=w/2+cadView.ox, cy=h/2+cadView.oy;
+  const tx=x=>cx+x*cadView.s, ty=y=>cy-y*cadView.s;
+  ctx.fillStyle='#07090e'; ctx.fillRect(0,0,w,h);
+  ctx.strokeStyle='rgba(226,184,89,0.06)';
+  for(let gx=-50;gx<=50;gx+=2){ ctx.beginPath(); ctx.moveTo(tx(gx),0); ctx.lineTo(tx(gx),h); ctx.stroke(); }
+  for(let gy=-50;gy<=50;gy+=2){ ctx.beginPath(); ctx.moveTo(0,ty(gy)); ctx.lineTo(w,ty(gy)); ctx.stroke(); }
+  const cols={WALLS:'#f3d78a',COLUMNS:'#ef4444',DIMENSIONS:'#4ade80',LABELS:'#faf4e6',FURNITURE:'#a78bfa',POINTS:'#ef4444'};
+  cadEnts.forEach(e=>{
+    ctx.strokeStyle = cols[e.layer]||'#e2b859'; ctx.fillStyle = cols[e.layer]||'#e2b859';
+    ctx.lineWidth = e.layer==='WALLS'?2.2:1.4;
+    if(e.type==='LINE'){ ctx.beginPath(); ctx.moveTo(tx(e.x1),ty(e.y1)); ctx.lineTo(tx(e.x2),ty(e.y2)); ctx.stroke(); }
+    else if(e.type==='CIRCLE'){ ctx.beginPath(); ctx.arc(tx(e.cx),ty(e.cy),Math.max(2,e.r*cadView.s),0,Math.PI*2); ctx.stroke(); }
+    else if(e.type==='POLY'&&e.pts.length>1){ ctx.beginPath(); ctx.moveTo(tx(e.pts[0].x),ty(e.pts[0].y)); e.pts.slice(1).forEach(p=>ctx.lineTo(tx(p.x),ty(p.y))); if(e.closed)ctx.closePath(); ctx.stroke(); }
+    else if(e.type==='POINT'){ ctx.beginPath(); ctx.arc(tx(e.x),ty(e.y),3,0,Math.PI*2); ctx.fill(); }
+    else if(e.type==='TEXT'){ ctx.font='600 12px "IBM Plex Mono"'; ctx.fillText(e.text,tx(e.x),ty(e.y)); }
+  });
+  if(cadDraft){
+    ctx.setLineDash([5,4]); ctx.strokeStyle='#fae8b2';
+    ctx.beginPath(); ctx.moveTo(tx(cadDraft.x),ty(cadDraft.y)); ctx.lineTo(tx(cadCursor.x),ty(cadCursor.y)); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+function screenToW(e){
+  const r = cadCanvas.getBoundingClientRect();
+  let wx = (e.clientX - r.left - (r.width/2+cadView.ox))/cadView.s;
+  let wy = ((r.height/2+cadView.oy) - (e.clientY - r.top))/cadView.s;
+  if(cadSnap){ wx=Math.round(wx*2)/2; wy=Math.round(wy*2)/2; }
+  if(cadOrtho && cadDraft){ if(Math.abs(wx-cadDraft.x)>=Math.abs(wy-cadDraft.y)) wy=cadDraft.y; else wx=cadDraft.x; }
+  return {x:wx,y:wy};
+}
+function initCadEvents(){
+  cadCanvas.addEventListener('pointerdown', e=>{
+    const p = screenToW(e); cadCursor = p;
+    if(cadTool==='pan'){ cadPan = {x:e.clientX,y:e.clientY,ox:cadView.ox,oy:cadView.oy}; return; }
+    if(cadTool==='erase'){
+      cadUndoStack.push(JSON.stringify(cadEnts));
+      cadEnts.pop(); cadDraw(); toast('تم حذف آخر عنصر.'); return;
+    }
+    if(cadTool==='point'){ cadPush({type:'POINT',layer:'POINTS',x:p.x,y:p.y}); return; }
+    if(cadTool==='text'){ const t = prompt('أدخل النص:','ROOM') || 'LABEL'; cadPush({type:'TEXT',layer:'LABELS',x:p.x,y:p.y,h:0.55,text:t}); return; }
+    if(!cadDraft){ cadDraft = p; return; }
+    const len = Math.hypot(p.x-cadDraft.x, p.y-cadDraft.y);
+    if(cadTool==='line') cadPush({type:'LINE',layer:'WALLS',x1:cadDraft.x,y1:cadDraft.y,x2:p.x,y2:p.y});
+    else if(cadTool==='rect') cadPush({type:'POLY',layer:'WALLS',closed:true,pts:[cadDraft,{x:p.x,y:cadDraft.y},p,{x:cadDraft.x,y:p.y}]});
+    else if(cadTool==='circle') cadPush({type:'CIRCLE',layer:'WALLS',cx:cadDraft.x,cy:cadDraft.y,r:Math.max(0.2,len)});
+    else if(cadTool==='dim'){ cadPush({type:'LINE',layer:'DIMENSIONS',x1:cadDraft.x,y1:cadDraft.y,x2:p.x,y2:p.y}); cadPush({type:'TEXT',layer:'DIMENSIONS',x:(cadDraft.x+p.x)/2,y:(cadDraft.y+p.y)/2+0.4,h:0.5,text:len.toFixed(2)+'m'}); }
+    else if(cadTool==='dist') cadStatus.textContent = `المسافة: ${len.toFixed(3)} م`;
+    cadDraft = null;
+  });
+  cadCanvas.addEventListener('pointermove', e=>{
+    cadCursor = screenToW(e);
+    cadCoords.textContent = `X: ${cadCursor.x.toFixed(2)} | Y: ${cadCursor.y.toFixed(2)}`;
+    if(cadTool==='pan' && cadPan){
+      cadView.ox = cadPan.ox + (e.clientX-cadPan.x);
+      cadView.oy = cadPan.oy + (e.clientY-cadPan.y);
+      cadDraw();
+    } else if(cadDraft) cadDraw();
+  });
+  window.addEventListener('pointerup', ()=> cadPan=null);
+}
+function runCadCmd(e){
+  e.preventDefault();
+  const parts = cadCmd.value.trim().toUpperCase().split(/\s+/); cadCmd.value='';
+  const pt = s => { const [a,b]=(s||'').split(','); return isFinite(+a)&&isFinite(+b)?{x:+a,y:+b}:null; };
+  if(parts[0]==='L'||parts[0]==='LINE'){ const a=pt(parts[1]),b=pt(parts[2]); if(a&&b) cadPush({type:'LINE',layer:'WALLS',x1:a.x,y1:a.y,x2:b.x,y2:b.y}); }
+  else if(parts[0]==='C'||parts[0]==='CIRCLE'){ const a=pt(parts[1]),r=parseFloat(parts[2]); if(a&&r>0) cadPush({type:'CIRCLE',layer:'WALLS',cx:a.x,cy:a.y,r}); }
+  else if(parts[0]==='REC'||parts[0]==='RECT'){ const a=pt(parts[1]),b=pt(parts[2]); if(a&&b) cadPush({type:'POLY',layer:'WALLS',closed:true,pts:[a,{x:b.x,y:a.y},b,{x:a.x,y:b.y}]}); }
+  else if(parts[0]==='Z') cadFit();
+  else if(parts[0]==='U') cadUndo();
+  else if(parts[0]==='SAVE') saveCadDxf();
+}
+function entsToDxf(ents){
+  const o = ['0','SECTION','2','ENTITIES'];
+  ents.forEach(e=>{
+    if(e.type==='LINE') o.push('0','LINE','8',e.layer||'0','10',e.x1.toFixed(3),'20',e.y1.toFixed(3),'30','0','11',e.x2.toFixed(3),'21',e.y2.toFixed(3),'31','0');
+    else if(e.type==='CIRCLE') o.push('0','CIRCLE','8',e.layer||'0','10',e.cx.toFixed(3),'20',e.cy.toFixed(3),'30','0','40',e.r.toFixed(3));
+    else if(e.type==='POLY'){ o.push('0','LWPOLYLINE','8',e.layer||'0','90',String(e.pts.length),'70',e.closed?'1':'0'); e.pts.forEach(p=>o.push('10',p.x.toFixed(3),'20',p.y.toFixed(3))); }
+    else if(e.type==='POINT') o.push('0','POINT','8',e.layer||'0','10',e.x.toFixed(3),'20',e.y.toFixed(3),'30','0');
+    else if(e.type==='TEXT') o.push('0','TEXT','8',e.layer||'0','10',e.x.toFixed(3),'20',e.y.toFixed(3),'30','0','40',(e.h||0.5).toFixed(3),'1',e.text);
+  });
+  o.push('0','ENDSEC','0','EOF'); return o.join('\n');
+}
+function saveCadDxf(){ dl('alaa-cad-drawing.dxf', entsToDxf(cadEnts), 'application/dxf'); toast('تم حفظ ملف DXF على الهاتف.'); }
+function saveCadPng(){ const a=document.createElement('a'); a.href=cadCanvas.toDataURL('image/png'); a.download='alaa-cad.png'; a.click(); toast('تم حفظ صورة PNG.'); }
+async function openDxfFile(ev){
+  const f = ev.target.files[0]; if(!f) return;
+  const lines = (await f.text()).split(/\r?\n/), pairs=[];
+  for(let i=0;i+1<lines.length;i+=2){ const c=parseInt(lines[i],10); if(!isNaN(c)) pairs.push([c,lines[i+1].trim()]); }
+  const out=[]; let inE=false, i=0;
+  while(i<pairs.length){
+    if(pairs[i][0]===2&&pairs[i][1].toUpperCase()==='ENTITIES'){ inE=true; i++; continue; }
+    if(inE&&pairs[i][0]===0&&pairs[i][1].toUpperCase()==='ENDSEC') break;
+    if(inE&&pairs[i][0]===0){
+      const t=pairs[i][1].toUpperCase(); const pr=[]; i++;
+      while(i<pairs.length&&pairs[i][0]!==0){ pr.push(pairs[i]); i++; }
+      const gn=(c,d=0)=>{const f=pr.find(p=>p[0]===c); return f?parseFloat(f[1])||d:d;};
+      const gs=(c,d='')=>{const f=pr.find(p=>p[0]===c); return f?f[1]:d;};
+      if(t==='LINE') out.push({type:'LINE',layer:gs(8,'0'),x1:gn(10),y1:gn(20),x2:gn(11),y2:gn(21)});
+      else if(t==='CIRCLE') out.push({type:'CIRCLE',layer:gs(8,'0'),cx:gn(10),cy:gn(20),r:Math.abs(gn(40,1))});
+      else if(t==='POINT') out.push({type:'POINT',layer:gs(8,'POINTS'),x:gn(10),y:gn(20)});
+      else if(t==='TEXT'||t==='MTEXT') out.push({type:'TEXT',layer:gs(8,'LABELS'),x:gn(10),y:gn(20),h:gn(40,0.5),text:gs(1)});
+      continue;
+    } i++;
+  }
+  if(out.length){ cadEnts=out; cadFit(); toast('تم فتح '+f.name+' ('+out.length+' عنصر)'); }
+}
+
+// GPS + SDR CONVERTER
+let gpsWatchId=null, gpsSamples=[], gpsBest=null;
+function wgs2utm(lat,lon){
+  const a=6378137,f=1/298.257223563,e2=2*f-f*f,ep2=e2/(1-e2),k0=0.9996;
+  const zone=Math.floor((lon+180)/6)+1, lon0=((zone-1)*6-180+3)*Math.PI/180;
+  const p=lat*Math.PI/180, l=lon*Math.PI/180, sp=Math.sin(p), cp=Math.cos(p), tp=Math.tan(p);
+  const N=a/Math.sqrt(1-e2*sp*sp), T=tp*tp, C=ep2*cp*cp, A=cp*(l-lon0);
+  const M=a*((1-e2/4-3*e2*e2/64)*p-(3*e2/8+3*e2*e2/32)*Math.sin(2*p)+(15*e2*e2/256)*Math.sin(4*p));
+  const E=k0*N*(A+(1-T+C)*A**3/6)+500000;
+  let No=k0*(M+N*tp*(A*A/2+(5-T+9*C+4*C*C)*A**4/24));
+  if(lat<0) No+=10000000;
+  return {e:E,n:No,z:zone,h:lat>=0?'N':'S'};
+}
+function utm2wgs(E,N,z,h='N'){
+  const a=6378137,f=1/298.257223563,e2=2*f-f*f,ep2=e2/(1-e2),k0=0.9996;
+  const x=E-500000, y=h==='S'?N-10000000:N, lon0=(z-1)*6-180+3;
+  const M=y/k0, mu=M/(a*(1-e2/4-3*e2*e2/64)), e1=(1-Math.sqrt(1-e2))/(1+Math.sqrt(1-e2));
+  const p1=mu+(3*e1/2)*Math.sin(2*mu)+(21*e1*e1/16)*Math.sin(4*mu);
+  const sp=Math.sin(p1), cp=Math.cos(p1), tp=Math.tan(p1);
+  const N1=a/Math.sqrt(1-e2*sp*sp), R1=a*(1-e2)/Math.pow(1-e2*sp*sp,1.5), D=x/(N1*k0);
+  const lat=p1-(N1*tp/R1)*(D*D/2), lon=(D-(1+2*tp*tp+ep2*cp*cp)*D**3/6)/cp;
+  return {lat:lat*180/Math.PI, lng:lon0+lon*180/Math.PI};
+}
+function toggleGps(){
+  if(gpsWatchId!==null){ navigator.geolocation.clearWatch(gpsWatchId); gpsWatchId=null; gpsStartBtn.textContent='بدء الرصد الدقيق'; return; }
+  if(!navigator.geolocation){ toast('المتصفح لا يدعم GPS'); return; }
+  gpsSamples=[]; gpsStartBtn.textContent='إيقاف وتثبيت';
+  gpsWatchId = navigator.geolocation.watchPosition(pos=>{
+    gpsSamples.push({lat:pos.coords.latitude,lng:pos.coords.longitude,alt:pos.coords.altitude||0,acc:Math.max(0.5,pos.coords.accuracy||10)});
+    let ws=0,la=0,ln=0,al=0,ba=1e9;
+    gpsSamples.forEach(s=>{const w=1/(s.acc*s.acc); ws+=w; la+=s.lat*w; ln+=s.lng*w; al+=s.alt*w; if(s.acc<ba)ba=s.acc;});
+    gpsBest = {lat:la/ws, lng:ln/ws, alt:al/ws, acc:Math.min(ba,1/Math.sqrt(ws))};
+    const u = wgs2utm(gpsBest.lat, gpsBest.lng);
+    gLat.textContent = gpsBest.lat.toFixed(7); gLng.textContent = gpsBest.lng.toFixed(7);
+    gE.textContent = u.e.toFixed(3); gN.textContent = u.n.toFixed(3)+' ('+u.z+u.h+')';
+    gAcc.textContent = gpsBest.acc.toFixed(2)+'m ('+gpsSamples.length+')';
+  }, err=>toast('خطأ GPS: '+err.message), {enableHighAccuracy:true, maximumAge:0, timeout:15000});
+}
+function saveGpsPt(){
+  if(!gpsBest){ toast('ابدأ الرصد أولاً.'); return; }
+  const u=wgs2utm(gpsBest.lat, gpsBest.lng);
+  SDR_PTS.push({id:'GPS-'+(SDR_PTS.length+1), n:u.n, e:u.e, z:gpsBest.alt||0, code:'GPS'});
+  renderSdr(); toast('تمت إضافة النقطة إلى جدول SDR للتصدير.');
+}
+let SDR_PTS = [
+  {id:'BM-1',n:3324150.245,e:335412.110,z:24.850,code:'BM'},
+  {id:'PT-1',n:3324162.800,e:335425.430,z:24.620,code:'CORNER'},
+  {id:'PT-2',n:3324162.550,e:335444.910,z:24.510,code:'CORNER'},
+  {id:'PT-3',n:3324148.120,e:335444.680,z:24.740,code:'CORNER'}
+];
+function renderSdr(){
+  sdrTable.innerHTML = '<thead><tr><th>Pt</th><th>N</th><th>E</th><th>Z</th><th>Code</th></tr></thead><tbody>'+
+    SDR_PTS.map(p=>`<tr><td class="mono" style="color:var(--gold-light);">${p.id}</td><td class="mono">${p.n.toFixed(3)}</td><td class="mono">${p.e.toFixed(3)}</td><td class="mono">${p.z.toFixed(3)}</td><td>${p.code}</td></tr>`).join('')+'</tbody>';
+}
+function sdrSwap(){ SDR_PTS = SDR_PTS.map(p=>({...p,n:p.e,e:p.n})); renderSdr(); toast('تم تبديل E ↔ N.'); }
+async function importSdr(ev){
+  const f = ev.target.files[0]; if(!f) return;
+  const lines = (await f.text()).split(/\r?\n/).filter(x=>x.trim());
+  const out = [];
+  lines.forEach(l=>{
+    if(/^(08|02)(KI|TP|MC|NM)/i.test(l)){
+      const tok = l.slice(4).trim().split(/\s+/);
+      if(tok.length>=4 && !isNaN(+tok[1])) out.push({id:tok[0],n:+tok[1],e:+tok[2],z:+tok[3]||0,code:tok[4]||'PT'});
+      else if(l.length>=68) out.push({id:l.slice(4,20).trim(),n:+l.slice(20,36)||0,e:+l.slice(36,52)||0,z:+l.slice(52,68)||0,code:l.slice(68).trim()||'PT'});
+    } else {
+      const p = l.split(/[,\t;]+/).map(x=>x.trim());
+      if(p.length>=3 && isFinite(+p[1]) && isFinite(+p[2])) out.push({id:p[0],n:+p[1],e:+p[2],z:+p[3]||0,code:p[4]||'PT'});
+    }
+  });
+  if(out.length){ SDR_PTS=out; renderSdr(); toast('تم استيراد '+out.length+' نقطة بنجاح.'); }
+  else toast('لم يتم العثور على نقاط صالحة.');
+}
+function exportSdrFmt(fmt){
+  const pad=(s,n)=>(String(s).slice(0,n)+' '.repeat(n)).slice(0,n);
+  const z=+sdrZone.value||36, h=sdrHemi.value||'N';
+  if(fmt==='sdr'){
+    const out=['00NMSDR33 V04-04.02  00002026-12-23 12:00 111111','10NMALAA_AI_JOB     121111'];
+    SDR_PTS.forEach(p=>out.push('08KI'+pad(p.id,16)+pad(p.n.toFixed(3),16)+pad(p.e.toFixed(3),16)+pad(p.z.toFixed(3),16)+pad(p.code,16)));
+    dl('survey.sdr', out.join('\r\n'));
+  } else if(fmt==='csv_pnezd') dl('survey-PNEZD.csv', 'Pt,N,E,Z,Code\n'+SDR_PTS.map(p=>`${p.id},${p.n.toFixed(3)},${p.e.toFixed(3)},${p.z.toFixed(3)},${p.code}`).join('\n'),'text/csv');
+  else if(fmt==='csv_penzd') dl('survey-PENZD.csv', 'Pt,E,N,Z,Code\n'+SDR_PTS.map(p=>`${p.id},${p.e.toFixed(3)},${p.n.toFixed(3)},${p.z.toFixed(3)},${p.code}`).join('\n'),'text/csv');
+  else if(fmt==='txt') dl('survey.txt', SDR_PTS.map(p=>`${p.id}\t${p.n.toFixed(3)}\t${p.e.toFixed(3)}\t${p.z.toFixed(3)}\t${p.code}`).join('\n'));
+  else if(fmt==='dxf'){
+    const ents = SDR_PTS.flatMap(p=>[{type:'POINT',layer:'POINTS',x:p.e,y:p.n},{type:'TEXT',layer:'LABELS',x:p.e+0.4,y:p.n+0.3,h:0.45,text:`${p.id} (${p.z.toFixed(2)})`}]);
+    dl('survey.dxf', entsToDxf(ents),'application/dxf');
+  } else if(fmt==='kml'){
+    const pm = SDR_PTS.map(p=>{const ll=utm2wgs(p.e,p.n,z,h); return `<Placemark><name>${p.id}</name><Point><coordinates>${ll.lng.toFixed(7)},${ll.lat.toFixed(7)},${p.z.toFixed(3)}</coordinates></Point></Placemark>`;}).join('\n');
+    dl('survey.kml', `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>${pm}</Document></kml>`,'application/vnd.google-earth.kml+xml');
+  } else if(fmt==='geojson'){
+    const fc = {type:'FeatureCollection',features:SDR_PTS.map(p=>{const ll=utm2wgs(p.e,p.n,z,h); return {type:'Feature',geometry:{type:'Point',coordinates:[ll.lng,ll.lat,p.z]},properties:p};})};
+    dl('survey.geojson', JSON.stringify(fc,null,2),'application/geo+json');
+  }
+  toast('تم تصدير الملف بصيغة '+fmt.toUpperCase());
+}
+function openSdrInCad(){
+  cadEnts = SDR_PTS.flatMap(p=>[{type:'POINT',layer:'POINTS',x:p.e,y:p.n},{type:'TEXT',layer:'LABELS',x:p.e+0.4,y:p.n+0.3,h:0.45,text:p.id}]);
+  go('autocad'); toast('تم فتح نقاط SDR في AutoCAD Studio.');
+}
+
+// FILES & PDF
+function renderFiles(){
+  filesList.innerHTML = RECORDS.length ? RECORDS.map((r,i)=>`<div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:10px;"><div><strong>${r.title}</strong><div class="mono" style="color:var(--gold-light);font-size:13px;">${r.summary}</div><small style="color:var(--dim);">${r.details} · ${r.at}</small></div><button class="btn-out" onclick="RECORDS.splice(${i},1);localStorage.setItem('alaa_single_records',JSON.stringify(RECORDS));renderFiles();">حذف</button></div>`).join('') : '<p style="color:var(--dim);text-align:center;padding:20px;">لا توجد نتائج محفوظة بعد.</p>';
+}
+function exportBackup(){ dl('alaa-ai-backup.json', JSON.stringify({RECORDS,SDR_PTS,cadEnts},null,2),'application/json'); toast('تم تصدير النسخة الاحتياطية.'); }
+function renderPdf(){
+  pdfBody.innerHTML = `<h2 class="gold-text">التقرير الهندسي الشامل - العبقري العربي علاء AI</h2><p style="color:var(--muted);margin:6px 0 14px;">المهندس / علاء · ${new Date().toLocaleDateString('ar-EG')}</p><h3 style="color:var(--gold);margin-bottom:8px;">السجلات المحفوظة (${RECORDS.length})</h3>` +
+    (RECORDS.map(r=>`<div style="padding:8px 0;border-bottom:1px solid var(--border);"><strong>${r.title}</strong> — <span class="mono">${r.summary}</span><div style="font-size:12px;color:var(--muted);">${r.details}</div></div>`).join('') || '<p>لا توجد سجلات.</p>');
+}
+
+// BOOT
+buildNav(); calcArea(); setUnitCat('length', document.querySelector('#scr-units .row button')); calcBoq(); renderLevels(); calcCivil(); renderCadTools(); initCadEvents(); renderSdr();
+</script>
+</body>
+</html>

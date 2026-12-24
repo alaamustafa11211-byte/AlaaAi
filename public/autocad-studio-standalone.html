@@ -1,0 +1,1642 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AutoCAD Studio - العبقري العربي علاء AI</title>
+  <meta name="description" content="برنامج أوتوكاد مستقل كامل بملف HTML واحد - المطور / علاء" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-chrome: #181c24;
+      --bg-ribbon: #222733;
+      --bg-panel: #151921;
+      --bg-canvas: #10141c;
+      --border: #2f3646;
+      --border-strong: #434d63;
+      --text: #eef1f6;
+      --muted: #98a2b3;
+      --gold: #e2b859;
+      --accent: #38bdf8;
+      --cad-red: #e53935;
+      --osnap: #22c55e;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg-canvas); color: var(--text);
+      font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+    }
+    .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+    .app {
+      display: flex; flex-direction: column; width: 100vw; height: 100dvh; overflow: hidden;
+    }
+    /* Quick Access Bar */
+    .qab {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      height: 44px; padding: 0 10px; background: #12161d;
+      border-bottom: 1px solid var(--border); flex-shrink: 0; overflow-x: auto;
+    }
+    .qab-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .brand {
+      display: flex; align-items: center; gap: 7px; font-weight: 800; font-size: 13px; color: #fff;
+      padding: 0 4px;
+    }
+    .brand-mark {
+      width: 24px; height: 24px; border-radius: 5px; background: linear-gradient(135deg, #ef4444, #991b1b);
+      display: grid; place-items: center; font-weight: 800; font-size: 14px; color: #fff;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.25);
+    }
+    .file-input {
+      background: #1b202b; border: 1px solid var(--border); color: var(--text);
+      border-radius: 5px; padding: 4px 8px; font-size: 12px; width: 150px;
+      font-family: 'IBM Plex Mono', monospace; outline: none;
+    }
+    .file-input:focus { border-color: var(--gold); }
+    .qbtn {
+      display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px;
+      border-radius: 5px; border: 1px solid var(--border); background: #1d2330; color: var(--text);
+      font-size: 11px; font-family: 'Cairo', sans-serif; font-weight: 600; cursor: pointer;
+      white-space: nowrap; transition: background 0.12s, border-color 0.12s;
+    }
+    .qbtn:hover { background: #293142; border-color: var(--border-strong); }
+    .qbtn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .qbtn-gold { background: linear-gradient(180deg, #e7c067, #b9892d); color: #161106; border-color: #f3d78a; font-weight: 800; }
+    .qbtn-gold:hover { filter: brightness(1.06); }
+    /* Ribbon Tabs */
+    .ribbon-tabs {
+      display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 10px;
+      background: var(--bg-chrome); border-bottom: 1px solid var(--border); flex-shrink: 0;
+      overflow-x: auto;
+    }
+    .rtab {
+      height: 100%; padding: 0 12px; background: transparent; border: none; border-bottom: 2px solid transparent;
+      color: var(--muted); font-family: 'Cairo', sans-serif; font-size: 12px; font-weight: 700;
+      cursor: pointer; white-space: nowrap;
+    }
+    .rtab:hover { color: #fff; background: rgba(255,255,255,0.03); }
+    .rtab.active { color: var(--gold); background: var(--bg-ribbon); border-bottom-color: var(--gold); }
+    /* Ribbon Body */
+    .ribbon-body {
+      display: flex; align-items: center; gap: 6px; padding: 6px 10px; min-height: 58px;
+      background: var(--bg-ribbon); border-bottom: 1px solid var(--border);
+      overflow-x: auto; flex-shrink: 0;
+    }
+    .rgroup {
+      display: flex; align-items: center; gap: 4px; padding-left: 8px;
+      border-left: 1px solid var(--border); flex-shrink: 0;
+    }
+    .rgroup:last-child { border-left: none; padding-left: 0; }
+    .tbtn {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      min-width: 52px; height: 44px; padding: 3px 7px; border-radius: 5px;
+      border: 1px solid transparent; background: transparent; color: #dbe2ee;
+      font-family: 'Cairo', sans-serif; font-size: 10px; font-weight: 600; cursor: pointer;
+      gap: 2px; white-space: nowrap;
+    }
+    .tbtn svg { width: 17px; height: 17px; }
+    .tbtn:hover { background: #2d3444; border-color: var(--border-strong); }
+    .tbtn.active { background: rgba(226, 184, 89, 0.2); border-color: var(--gold); color: #fae8b2; }
+    .tbtn.danger:hover { background: rgba(239,68,68,0.2); border-color: #ef4444; color: #fecaca; }
+    .layer-select, .num-input {
+      height: 30px; background: #141820; border: 1px solid var(--border); color: var(--text);
+      border-radius: 5px; padding: 0 7px; font-size: 11px; font-family: 'IBM Plex Mono', monospace;
+    }
+    /* Main Workspace */
+    .workspace { display: flex; flex: 1; min-height: 0; position: relative; overflow: hidden; }
+    .canvas-wrap {
+      flex: 1; position: relative; min-width: 0; min-height: 0; background: var(--bg-canvas);
+      overflow: hidden; touch-action: none;
+    }
+    canvas#cad { display: block; width: 100%; height: 100%; cursor: crosshair; }
+    canvas#cad.pan-cursor { cursor: grab; }
+    canvas#cad.pan-cursor:active { cursor: grabbing; }
+    .canvas-hud {
+      position: absolute; top: 8px; left: 8px; display: flex; flex-direction: column; gap: 4px;
+      pointer-events: none; z-index: 5;
+    }
+    .hud-chip {
+      background: rgba(16,20,28,0.88); border: 1px solid var(--border); border-radius: 5px;
+      padding: 3px 8px; font-size: 11px; color: #cbd5e1; backdrop-filter: blur(4px);
+    }
+    .hud-chip strong { color: var(--gold); }
+    .pdf-bar {
+      position: absolute; top: 8px; right: 8px; z-index: 8; display: none;
+      align-items: center; gap: 6px; background: rgba(18,22,29,0.92); border: 1px solid var(--gold);
+      border-radius: 6px; padding: 4px 8px; font-size: 11px;
+    }
+    .pdf-overlay {
+      position: absolute; inset: 0; width: 100%; height: 100%; border: none;
+      pointer-events: none; opacity: 0.35; display: none; z-index: 1;
+    }
+    /* Properties Panel */
+    .props {
+      width: 248px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow: hidden; z-index: 15;
+    }
+    .props.hidden { display: none; }
+    .props-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 10px; background: #1c212c; border-bottom: 1px solid var(--border);
+      font-size: 12px; font-weight: 700; color: var(--gold);
+    }
+    .props-body { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; font-size: 11px; }
+    .pbox { background: #1b202b; border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+    .pbox-title { font-size: 11px; font-weight: 700; color: #cbd5e1; margin-bottom: 6px; display: flex; justify-content: space-between; }
+    .prow { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+    .prow:last-child { margin-bottom: 0; }
+    .prow label { color: var(--muted); font-size: 11px; }
+    .pgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 6px; }
+    .layer-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 5px 6px; border-radius: 4px; cursor: pointer; border: 1px solid transparent;
+    }
+    .layer-item:hover { background: #242b3a; }
+    .layer-item.active { background: rgba(226,184,89,0.14); border-color: rgba(226,184,89,0.45); }
+    .swatch { width: 11px; height: 11px; border-radius: 2px; border: 1px solid rgba(255,255,255,0.3); flex-shrink: 0; }
+    /* Command Line Dock */
+    .cmd-dock {
+      position: relative; background: #11151d; border-top: 1px solid var(--border);
+      flex-shrink: 0; z-index: 20;
+    }
+    .cmd-log {
+      max-height: 44px; overflow-y: auto; padding: 3px 10px; font-size: 11px;
+      color: #9aa5b8; border-bottom: 1px solid rgba(255,255,255,0.05);
+      display: flex; flex-direction: column; gap: 1px;
+    }
+    .cmd-log div.err { color: #f87171; }
+    .cmd-log div.ok { color: #4ade80; }
+    .cmd-row {
+      display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px;
+      background: #0c0f15;
+    }
+    .cmd-prompt {
+      color: var(--gold); font-size: 12px; font-weight: 600; white-space: nowrap;
+      direction: ltr;
+    }
+    .cmd-input {
+      flex: 1; height: 26px; background: transparent; border: none; color: #fff;
+      font-size: 12px; outline: none; direction: ltr; text-align: left;
+    }
+    .cmd-ac {
+      position: absolute; bottom: 100%; left: 10px; right: 10px; max-width: 480px;
+      max-height: 220px; overflow-y: auto; background: #1b202b; border: 1px solid var(--gold);
+      border-bottom: none; border-radius: 6px 6px 0 0; display: none; z-index: 30;
+      box-shadow: 0 -8px 24px rgba(0,0,0,0.45);
+    }
+    .cmd-ac.open { display: block; }
+    .ac-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 10px; cursor: pointer; border-bottom: 1px solid rgba(255,255,255,0.06);
+      font-size: 11px;
+    }
+    .ac-item:hover, .ac-item.sel { background: rgba(226,184,89,0.22); }
+    .ac-cmd { color: var(--gold); font-weight: 700; direction: ltr; }
+    .ac-syn { color: #64748b; direction: ltr; font-size: 10px; }
+    /* Status Bar */
+    .statusbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      height: 26px; padding: 0 10px; background: #141923; border-top: 1px solid var(--border);
+      font-size: 11px; color: #cbd5e1; flex-shrink: 0; overflow-x: auto;
+    }
+    .st-group { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .st-toggle {
+      padding: 1px 7px; border-radius: 3px; border: 1px solid transparent; background: transparent;
+      color: #8893a6; font-size: 10px; font-weight: 700; cursor: pointer; font-family: 'IBM Plex Mono', monospace;
+    }
+    .st-toggle.on { color: #38bdf8; background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.4); }
+    .st-toggle.osnap.on { color: #4ade80; background: rgba(34,197,94,0.16); border-color: rgba(34,197,94,0.4); }
+    .credit { color: var(--gold); font-weight: 700; white-space: nowrap; }
+    /* Toast */
+    #toast {
+      position: fixed; top: 54px; left: 50%; transform: translateX(-50%);
+      padding: 7px 14px; border-radius: 8px; background: #1b202b; border: 1px solid var(--gold);
+      color: #fef3c7; font-size: 12px; font-weight: 700; z-index: 99; display: none;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    @media (max-width: 780px) {
+      .props { position: absolute; top: 0; bottom: 0; right: 0; width: 260px; box-shadow: -8px 0 24px rgba(0,0,0,0.55); }
+      .file-input { width: 105px; }
+    }
+    @media print {
+      .qab, .ribbon-tabs, .ribbon-body, .props, .cmd-dock, .statusbar, .canvas-hud, #toast { display: none !important; }
+      .app, .workspace, .canvas-wrap { width: 100% !important; height: 100% !important; background: #fff !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- Quick Access Bar -->
+    <header class="qab">
+      <div class="qab-group">
+        <div class="brand">
+          <img src="data:image/jpeg;base64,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" alt="علاء" style="width:26px;height:26px;border-radius:50%;object-fit:cover;object-position:top;border:1.5px solid #e2b859;flex-shrink:0" />
+          <div class="brand-mark">A</div>
+          <span>AutoCAD Studio</span>
+        </div>
+        <input id="fileName" class="file-input" value="Alaa_Plan_01.dxf" aria-label="اسم الملف" />
+        <button class="qbtn" id="btnNew" title="لوحة جديدة">جديد</button>
+        <button class="qbtn" id="btnOpen" title="فتح DXF أو PDF">فتح</button>
+        <input type="file" id="filePicker" accept=".dxf,.pdf,.txt" hidden />
+        <button class="qbtn qbtn-gold" id="btnSaveDxf" title="حفظ DXF للهاتف أو الكمبيوتر">حفظ DXF</button>
+      </div>
+      <div class="qab-group">
+        <button class="qbtn" id="btnUndo" title="تراجع Ctrl+Z">تراجع</button>
+        <button class="qbtn" id="btnRedo" title="إعادة Ctrl+Y">إعادة</button>
+        <button class="qbtn" id="btnZoomExt" title="احتواء الرسم ZE">احتواء</button>
+        <button class="qbtn" id="btnPropsToggle" title="إظهار/إخفاء الخصائص">الخصائص</button>
+      </div>
+    </header>
+
+    <!-- Ribbon Tabs -->
+    <nav class="ribbon-tabs" role="tablist">
+      <button class="rtab active" data-tab="home">Home الرئيسية</button>
+      <button class="rtab" data-tab="modify">Modify التعديل</button>
+      <button class="rtab" data-tab="annotate">Annotate الأبعاد</button>
+      <button class="rtab" data-tab="layers">Layers الطبقات</button>
+      <button class="rtab" data-tab="view">View العرض</button>
+      <button class="rtab" data-tab="output">Output التصدير</button>
+    </nav>
+
+    <!-- Ribbon Body -->
+    <div class="ribbon-body" id="ribbonBody"></div>
+
+    <!-- Workspace -->
+    <main class="workspace">
+      <div class="canvas-wrap" id="canvasWrap">
+        <iframe id="pdfOverlay" class="pdf-overlay" title="PDF Underlay"></iframe>
+        <canvas id="cad"></canvas>
+        <div class="canvas-hud">
+          <div class="hud-chip" id="hudTool">الأداة: <strong>تحديد</strong></div>
+          <div class="hud-chip mono" id="hudMeasure" style="display:none"></div>
+        </div>
+        <div class="pdf-bar" id="pdfBar">
+          <span>خلفية PDF</span>
+          <button class="qbtn" id="btnPdfClose">إغلاق</button>
+        </div>
+      </div>
+
+      <!-- Properties Panel -->
+      <aside class="props" id="propsPanel">
+        <div class="props-head">
+          <span>الخصائص والطبقات</span>
+          <button class="qbtn" id="btnCloseProps" style="height:22px;padding:0 6px">✕</button>
+        </div>
+        <div class="props-body" id="propsBody"></div>
+      </aside>
+    </main>
+
+    <!-- Command Line Dock -->
+    <section class="cmd-dock">
+      <div class="cmd-ac" id="cmdAc"></div>
+      <div class="cmd-log mono" id="cmdLog"></div>
+      <div class="cmd-row">
+        <span class="cmd-prompt mono">Command:</span>
+        <input id="cmdInput" class="cmd-input mono" autocomplete="off" spellcheck="false" placeholder="اكتب أمراً مثل L 0,0 10,5 أو C 5,5 3 أو REC 0,0 8,6 أو HELP" />
+        <button class="qbtn qbtn-gold" id="btnRunCmd" style="height:24px">تنفيذ</button>
+      </div>
+    </section>
+
+    <!-- Status Bar -->
+    <footer class="statusbar">
+      <div class="st-group mono">
+        <span id="stCoords">0.00, 0.00, 0.00</span>
+        <span>|</span>
+        <span id="stCount">ENT: 0</span>
+        <span>|</span>
+        <span id="stLayer">LAYER: 0</span>
+      </div>
+      <div class="st-group">
+        <button class="st-toggle on" id="tgGrid" title="F7">GRID</button>
+        <button class="st-toggle" id="tgSnap" title="F9">SNAP</button>
+        <button class="st-toggle" id="tgOrtho" title="F8">ORTHO</button>
+        <button class="st-toggle osnap on" id="tgOsnap" title="F3">OSNAP</button>
+        <span class="credit">المطور / علاء</span>
+      </div>
+    </footer>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+  (function () {
+    'use strict';
+
+    const STORAGE_KEY = 'alaa_autocad_standalone_v1';
+
+    const ACI_HEX = {
+      1: '#ff4d4d', 2: '#facc15', 3: '#4ade80', 4: '#22d3ee',
+      5: '#60a5fa', 6: '#e879f9', 7: '#f8fafc', 8: '#94a3b8',
+      9: '#cbd5e1', 30: '#fb923c', 40: '#fbbf24', 140: '#38bdf8'
+    };
+    const DEFAULT_LAYERS = [
+      { name: '0', color: '#f8fafc', visible: true },
+      { name: 'WALLS', color: '#facc15', visible: true },
+      { name: 'DOORS', color: '#4ade80', visible: true },
+      { name: 'COLUMNS', color: '#ff4d4d', visible: true },
+      { name: 'DIMS', color: '#22d3ee', visible: true },
+      { name: 'TEXT', color: '#e2b859', visible: true },
+      { name: 'AXES', color: '#94a3b8', visible: true }
+    ];
+
+    const CAD_COMMANDS = [
+      { cmd: 'LINE', alias: 'L', label: 'خط مستقيم', syn: 'L x1,y1 x2,y2' },
+      { cmd: 'POLYLINE', alias: 'PL', label: 'خط متعدد', syn: 'PL (على اللوحة)' },
+      { cmd: 'RECTANG', alias: 'REC', label: 'مستطيل', syn: 'REC x1,y1 x2,y2' },
+      { cmd: 'CIRCLE', alias: 'C', label: 'دائرة', syn: 'C cx,cy r' },
+      { cmd: 'ARC', alias: 'A', label: 'قوس', syn: 'A cx,cy r' },
+      { cmd: 'ELLIPSE', alias: 'EL', label: 'شكل بيضاوي', syn: 'EL cx,cy rx,ry' },
+      { cmd: 'POLYGON', alias: 'POL', label: 'مضلع منتظم', syn: 'POL cx,cy r sides' },
+      { cmd: 'POINT', alias: 'PO', label: 'نقطة', syn: 'PO x,y' },
+      { cmd: 'TEXT', alias: 'T', label: 'كتابة نص', syn: 'T x,y النص' },
+      { cmd: 'DIMLINEAR', alias: 'DIM', label: 'بُعد هندسي', syn: 'DIM x1,y1 x2,y2' },
+      { cmd: 'MOVE', alias: 'M', label: 'تحريك عنصر محدد', syn: 'M dx,dy' },
+      { cmd: 'COPY', alias: 'CO', label: 'نسخ عنصر محدد', syn: 'CO dx,dy' },
+      { cmd: 'OFFSET', alias: 'O', label: 'إزاحة عنصر محدد', syn: 'O dist' },
+      { cmd: 'ROTATE', alias: 'RO', label: 'تدوير عنصر محدد', syn: 'RO angle' },
+      { cmd: 'SCALE', alias: 'SC', label: 'تكبير/تصغير', syn: 'SC factor' },
+      { cmd: 'MIRROR', alias: 'MI', label: 'انعكاس أفقي', syn: 'MI' },
+      { cmd: 'ERASE', alias: 'E', label: 'حذف العنصر المحدد', syn: 'E' },
+      { cmd: 'DIST', alias: 'DI', label: 'قياس المسافة', syn: 'DI x1,y1 x2,y2' },
+      { cmd: 'AREA', alias: 'AA', label: 'حساب مساحة', syn: 'AA (على اللوحة)' },
+      { cmd: 'ZOOM', alias: 'ZE', label: 'احتواء الرسم', syn: 'ZE' },
+      { cmd: 'UNDO', alias: 'U', label: 'تراجع', syn: 'U' },
+      { cmd: 'REDO', alias: 'REDO', label: 'إعادة', syn: 'REDO' },
+      { cmd: 'GRID', alias: 'F7', label: 'تشغيل/إيقاف الشبكة', syn: 'GRID' },
+      { cmd: 'ORTHO', alias: 'F8', label: 'الوضع المتعامد', syn: 'ORTHO' },
+      { cmd: 'SNAP', alias: 'F9', label: 'الالتقاط بالشبكة', syn: 'SNAP' },
+      { cmd: 'OSNAP', alias: 'F3', label: 'الالتقاط الهندسي', syn: 'OSNAP' },
+      { cmd: 'NEW', alias: 'NEW', label: 'ملف جديد فارغ', syn: 'NEW' },
+      { cmd: 'SAVE', alias: 'QSAVE', label: 'حفظ ملف DXF', syn: 'SAVE' },
+      { cmd: 'PNG', alias: 'EXPORT', label: 'تصدير صورة PNG', syn: 'PNG' },
+      { cmd: 'HELP', alias: 'H', label: 'عرض قائمة الأوامر', syn: 'HELP' }
+    ];
+
+    const TOOL_LABELS = {
+      select: 'تحديد', pan: 'تحريك اللوحة', line: 'خط LINE', polyline: 'خط متعدد PLINE',
+      rect: 'مستطيل RECT', circle: 'دائرة CIRCLE', arc: 'قوس ARC', ellipse: 'بيضاوي ELLIPSE',
+      polygon: 'مضلع POLYGON', point: 'نقطة POINT', text: 'نص TEXT', dim: 'بُعد DIM',
+      move: 'تحريك MOVE', copy: 'نسخ COPY', offset: 'إزاحة OFFSET', rotate: 'تدوير ROTATE',
+      scale: 'مقياس SCALE', mirror: 'مرآة MIRROR', erase: 'مسح ERASE', dist: 'قياس DIST', area: 'مساحة AREA'
+    };
+
+    const SAMPLE_ENTITIES = [
+      { id: 's1', type: 'LWPOLYLINE', layer: 'WALLS', color: '#facc15', closed: true, points: [{x:0,y:0},{x:12,y:0},{x:12,y:8},{x:0,y:8}] },
+      { id: 's2', type: 'LINE', layer: 'WALLS', color: '#facc15', x1: 6, y1: 0, x2: 6, y2: 8 },
+      { id: 's3', type: 'LINE', layer: 'WALLS', color: '#facc15', x1: 0, y1: 4, x2: 6, y2: 4 },
+      { id: 's4', type: 'LINE', layer: 'WALLS', color: '#facc15', x1: 6, y1: 4.5, x2: 12, y2: 4.5 },
+      { id: 's5', type: 'ARC', layer: 'DOORS', color: '#4ade80', cx: 6, cy: 0.2, r: 1.0, startAngle: 0, endAngle: 90 },
+      { id: 's6', type: 'CIRCLE', layer: 'COLUMNS', color: '#ff4d4d', cx: 0, cy: 0, r: 0.25 },
+      { id: 's7', type: 'CIRCLE', layer: 'COLUMNS', color: '#ff4d4d', cx: 6, cy: 0, r: 0.25 },
+      { id: 's8', type: 'CIRCLE', layer: 'COLUMNS', color: '#ff4d4d', cx: 12, cy: 0, r: 0.25 },
+      { id: 's9', type: 'CIRCLE', layer: 'COLUMNS', color: '#ff4d4d', cx: 0, cy: 8, r: 0.25 },
+      { id: 's10', type: 'CIRCLE', layer: 'COLUMNS', color: '#ff4d4d', cx: 6, cy: 8, r: 0.25 },
+      { id: 's11', type: 'CIRCLE', layer: 'COLUMNS', color: '#ff4d4d', cx: 12, cy: 8, r: 0.25 },
+      { id: 's12', type: 'LINE', layer: 'AXES', color: '#94a3b8', x1: -1, y1: 0, x2: 13, y2: 0 },
+      { id: 's13', type: 'LINE', layer: 'AXES', color: '#94a3b8', x1: -1, y1: 8, x2: 13, y2: 8 },
+      { id: 's14', type: 'TEXT', layer: 'TEXT', color: '#e2b859', x: 2.1, y: 6.0, text: 'غرفة معيشة', height: 0.5 },
+      { id: 's15', type: 'TEXT', layer: 'TEXT', color: '#e2b859', x: 8.1, y: 6.2, text: 'غرفة نوم', height: 0.5 },
+      { id: 's16', type: 'TEXT', layer: 'TEXT', color: '#e2b859', x: 2.4, y: 2.0, text: 'مطبخ', height: 0.5 },
+      { id: 's17', type: 'TEXT', layer: 'TEXT', color: '#e2b859', x: 8.2, y: 2.2, text: 'استقبال', height: 0.5 },
+      { id: 's18', type: 'LINE', layer: 'DIMS', color: '#22d3ee', x1: 0, y1: -1.1, x2: 12, y2: -1.1 },
+      { id: 's19', type: 'TEXT', layer: 'DIMS', color: '#22d3ee', x: 5.5, y: -1.6, text: '12.00 m', height: 0.42 },
+      { id: 's20', type: 'LINE', layer: 'DIMS', color: '#22d3ee', x1: -1.1, y1: 0, x2: -1.1, y2: 8 },
+      { id: 's21', type: 'TEXT', layer: 'DIMS', color: '#22d3ee', x: -2.4, y: 4.0, text: '8.00 m', height: 0.42 }
+    ];
+
+    const state = {
+      entities: [],
+      layers: JSON.parse(JSON.stringify(DEFAULT_LAYERS)),
+      activeLayer: '0',
+      activeTab: 'home',
+      tool: 'select',
+      selectedId: null,
+      undoStack: [],
+      redoStack: [],
+      showGrid: true,
+      snapGrid: false,
+      ortho: false,
+      osnap: true,
+      gridStep: 1,
+      polygonSides: 6,
+      offsetDist: 1,
+      view: { cx: 6, cy: 4, scale: 38 },
+      pointerWorld: { x: 0, y: 0 },
+      osnapHit: null,
+      draftPts: [],
+      isPanning: false,
+      panStart: null,
+      pinchDist: null,
+      acIndex: 0
+    };
+
+    const canvas = document.getElementById('cad');
+    const ctx = canvas.getContext('2d');
+    const wrap = document.getElementById('canvasWrap');
+    const cmdInput = document.getElementById('cmdInput');
+    const cmdAc = document.getElementById('cmdAc');
+    const cmdLog = document.getElementById('cmdLog');
+    const propsPanel = document.getElementById('propsPanel');
+    const propsBody = document.getElementById('propsBody');
+    const fileNameEl = document.getElementById('fileName');
+    const hudTool = document.getElementById('hudTool');
+    const hudMeasure = document.getElementById('hudMeasure');
+
+    function uid() { return 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+    function round2(n) { return Math.round(n * 100) / 100; }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
+    }
+
+    function logCmd(msg, cls = '') {
+      const div = document.createElement('div');
+      div.className = cls;
+      div.textContent = msg;
+      cmdLog.appendChild(div);
+      while (cmdLog.children.length > 40) cmdLog.removeChild(cmdLog.firstChild);
+      cmdLog.scrollTop = cmdLog.scrollHeight;
+    }
+
+    function persist() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          fileName: fileNameEl.value,
+          entities: state.entities,
+          layers: state.layers,
+          activeLayer: state.activeLayer
+        }));
+      } catch (e) {}
+    }
+
+    function loadPersisted() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return false;
+        const data = JSON.parse(raw);
+        if (Array.isArray(data.entities) && data.entities.length) {
+          state.entities = data.entities;
+          if (Array.isArray(data.layers) && data.layers.length) state.layers = data.layers;
+          if (data.activeLayer) state.activeLayer = data.activeLayer;
+          if (data.fileName) fileNameEl.value = data.fileName;
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    function pushUndo() {
+      state.undoStack.push(JSON.stringify(state.entities));
+      if (state.undoStack.length > 40) state.undoStack.shift();
+      state.redoStack = [];
+      updateUndoBtns();
+    }
+
+    function undo() {
+      if (!state.undoStack.length) return;
+      state.redoStack.push(JSON.stringify(state.entities));
+      state.entities = JSON.parse(state.undoStack.pop());
+      state.selectedId = null;
+      persist(); updateUndoBtns(); renderProps(); draw();
+      logCmd('تم التراجع (UNDO)', 'ok');
+    }
+
+    function redo() {
+      if (!state.redoStack.length) return;
+      state.undoStack.push(JSON.stringify(state.entities));
+      state.entities = JSON.parse(state.redoStack.pop());
+      state.selectedId = null;
+      persist(); updateUndoBtns(); renderProps(); draw();
+      logCmd('تمت الإعادة (REDO)', 'ok');
+    }
+
+    function updateUndoBtns() {
+      document.getElementById('btnUndo').disabled = !state.undoStack.length;
+      document.getElementById('btnRedo').disabled = !state.redoStack.length;
+    }
+
+    function layerObj(name) {
+      return state.layers.find(l => l.name === name) || { name: name || '0', color: '#f8fafc', visible: true };
+    }
+
+    function isLayerVisible(name) {
+      return layerObj(name).visible !== false;
+    }
+
+    function worldToScreen(wx, wy) {
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      return {
+        x: (wx - state.view.cx) * state.view.scale + w / 2,
+        y: h / 2 - (wy - state.view.cy) * state.view.scale
+      };
+    }
+
+    function screenToWorld(sx, sy) {
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      return {
+        x: (sx - w / 2) / state.view.scale + state.view.cx,
+        y: (h / 2 - sy) / state.view.scale + state.view.cy
+      };
+    }
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = wrap.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw();
+    }
+
+    function entityBounds(e) {
+      if (e.type === 'LINE') return { minX: Math.min(e.x1, e.x2), maxX: Math.max(e.x1, e.x2), minY: Math.min(e.y1, e.y2), maxY: Math.max(e.y1, e.y2) };
+      if (e.type === 'CIRCLE' || e.type === 'ARC') return { minX: e.cx - e.r, maxX: e.cx + e.r, minY: e.cy - e.r, maxY: e.cy + e.r };
+      if (e.type === 'ELLIPSE') return { minX: e.cx - e.rx, maxX: e.cx + e.rx, minY: e.cy - e.ry, maxY: e.cy + e.ry };
+      if (e.type === 'POINT' || e.type === 'TEXT') return { minX: e.x, maxX: e.x + 1, minY: e.y, maxY: e.y + 0.5 };
+      if (e.type === 'LWPOLYLINE' && e.points && e.points.length) {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        e.points.forEach(p => { if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y; });
+        return { minX, maxX, minY, maxY };
+      }
+      return null;
+    }
+
+    function zoomExtents() {
+      const visible = state.entities.filter(e => isLayerVisible(e.layer));
+      if (!visible.length) { state.view = { cx: 6, cy: 4, scale: 38 }; draw(); return; }
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      visible.forEach(e => {
+        const b = entityBounds(e);
+        if (!b) return;
+        minX = Math.min(minX, b.minX); maxX = Math.max(maxX, b.maxX);
+        minY = Math.min(minY, b.minY); maxY = Math.max(maxY, b.maxY);
+      });
+      if (!isFinite(minX)) return;
+      const bw = Math.max(maxX - minX, 2), bh = Math.max(maxY - minY, 2);
+      const cw = Math.max(canvas.clientWidth - 60, 120), ch = Math.max(canvas.clientHeight - 60, 120);
+      state.view.cx = (minX + maxX) / 2;
+      state.view.cy = (minY + maxY) / 2;
+      state.view.scale = Math.max(2, Math.min(400, Math.min(cw / bw, ch / bh)));
+      draw();
+    }
+
+    function findOsnap(wx, wy) {
+      if (!state.osnap) return null;
+      const tol = 14 / state.view.scale;
+      let best = null, bestDist = tol;
+      function check(px, py, kind) {
+        const d = Math.hypot(px - wx, py - wy);
+        if (d < bestDist) { bestDist = d; best = { x: px, y: py, kind }; }
+      }
+      for (const e of state.entities) {
+        if (!isLayerVisible(e.layer)) continue;
+        if (e.type === 'LINE') {
+          check(e.x1, e.y1, 'end');
+          check(e.x2, e.y2, 'end');
+          check((e.x1 + e.x2) / 2, (e.y1 + e.y2) / 2, 'mid');
+        } else if (e.type === 'CIRCLE' || e.type === 'ARC' || e.type === 'ELLIPSE') {
+          check(e.cx, e.cy, 'center');
+        } else if (e.type === 'POINT' || e.type === 'TEXT') {
+          check(e.x, e.y, 'end');
+        } else if (e.type === 'LWPOLYLINE' && e.points) {
+          for (let i = 0; i < e.points.length; i++) {
+            const p = e.points[i];
+            check(p.x, p.y, 'end');
+            const n = e.points[(i + 1) % e.points.length];
+            if (i < e.points.length - 1 || e.closed) check((p.x + n.x) / 2, (p.y + n.y) / 2, 'mid');
+          }
+        }
+      }
+      return best;
+    }
+
+    function applyConstraints(raw, anchor) {
+      let x = raw.x, y = raw.y;
+      const hit = findOsnap(x, y);
+      state.osnapHit = hit;
+      if (hit) { x = hit.x; y = hit.y; }
+      else if (state.snapGrid) {
+        const s = state.gridStep || 1;
+        x = Math.round(x / s) * s;
+        y = Math.round(y / s) * s;
+      }
+      if (state.ortho && anchor) {
+        if (Math.abs(x - anchor.x) >= Math.abs(y - anchor.y)) y = anchor.y;
+        else x = anchor.x;
+      }
+      return { x: round2(x), y: round2(y) };
+    }
+
+    function distToSegment(px, py, x1, y1, x2, y2) {
+      const dx = x2 - x1, dy = y2 - y1;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+      const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+      return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+    }
+
+    function hitTest(wx, wy) {
+      const tol = 10 / state.view.scale;
+      for (let i = state.entities.length - 1; i >= 0; i--) {
+        const e = state.entities[i];
+        if (!isLayerVisible(e.layer)) continue;
+        if (e.type === 'LINE') {
+          if (distToSegment(wx, wy, e.x1, e.y1, e.x2, e.y2) <= tol) return e.id;
+        } else if (e.type === 'CIRCLE' || e.type === 'ARC') {
+          if (Math.abs(Math.hypot(wx - e.cx, wy - e.cy) - e.r) <= tol) return e.id;
+        } else if (e.type === 'ELLIPSE') {
+          const v = ((wx - e.cx) ** 2) / Math.max(0.01, e.rx ** 2) + ((wy - e.cy) ** 2) / Math.max(0.01, e.ry ** 2);
+          if (Math.abs(Math.sqrt(v) - 1) <= tol / Math.max(0.5, Math.min(e.rx, e.ry))) return e.id;
+        } else if (e.type === 'POINT' || e.type === 'TEXT') {
+          if (Math.hypot(wx - e.x, wy - e.y) <= tol * 2.5) return e.id;
+        } else if (e.type === 'LWPOLYLINE' && e.points && e.points.length) {
+          for (let j = 0; j < e.points.length - (e.closed ? 0 : 1); j++) {
+            const a = e.points[j], b = e.points[(j + 1) % e.points.length];
+            if (distToSegment(wx, wy, a.x, a.y, b.x, b.y) <= tol) return e.id;
+          }
+        }
+      }
+      return null;
+    }
+
+    function translateEntity(e, dx, dy) {
+      const c = JSON.parse(JSON.stringify(e));
+      if (c.type === 'LINE') { c.x1 += dx; c.y1 += dy; c.x2 += dx; c.y2 += dy; }
+      else if (c.type === 'CIRCLE' || c.type === 'ARC' || c.type === 'ELLIPSE') { c.cx += dx; c.cy += dy; }
+      else if (c.type === 'POINT' || c.type === 'TEXT') { c.x += dx; c.y += dy; }
+      else if (c.type === 'LWPOLYLINE') { c.points = c.points.map(p => ({ x: p.x + dx, y: p.y + dy })); }
+      return c;
+    }
+
+    function entityCenter(e) {
+      const b = entityBounds(e);
+      if (!b) return { x: 0, y: 0 };
+      return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+    }
+
+    function rotateEntity(e, deg) {
+      const rad = deg * Math.PI / 180;
+      const cos = Math.cos(rad), sin = Math.sin(rad);
+      const o = entityCenter(e);
+      const rotPt = (x, y) => ({ x: o.x + (x - o.x) * cos - (y - o.y) * sin, y: o.y + (x - o.x) * sin + (y - o.y) * cos });
+      const c = JSON.parse(JSON.stringify(e));
+      if (c.type === 'LINE') { const p1 = rotPt(c.x1, c.y1), p2 = rotPt(c.x2, c.y2); c.x1 = p1.x; c.y1 = p1.y; c.x2 = p2.x; c.y2 = p2.y; }
+      else if (c.type === 'LWPOLYLINE') { c.points = c.points.map(p => rotPt(p.x, p.y)); }
+      else if (c.type === 'ARC') { c.startAngle = (c.startAngle || 0) + deg; c.endAngle = (c.endAngle || 90) + deg; }
+      return c;
+    }
+
+    function scaleEntity(e, f) {
+      if (!isFinite(f) || f <= 0) return e;
+      const o = entityCenter(e);
+      const sc = (x, y) => ({ x: o.x + (x - o.x) * f, y: o.y + (y - o.y) * f });
+      const c = JSON.parse(JSON.stringify(e));
+      if (c.type === 'LINE') { const p1 = sc(c.x1, c.y1), p2 = sc(c.x2, c.y2); c.x1 = p1.x; c.y1 = p1.y; c.x2 = p2.x; c.y2 = p2.y; }
+      else if (c.type === 'CIRCLE' || c.type === 'ARC') { c.r *= f; }
+      else if (c.type === 'ELLIPSE') { c.rx *= f; c.ry *= f; }
+      else if (c.type === 'TEXT') { c.height = Math.max(0.1, (c.height || 0.45) * f); }
+      else if (c.type === 'LWPOLYLINE') { c.points = c.points.map(p => sc(p.x, p.y)); }
+      return c;
+    }
+
+    function mirrorEntityH(e) {
+      const o = entityCenter(e);
+      const c = JSON.parse(JSON.stringify(e));
+      if (c.type === 'LINE') { c.x1 = 2 * o.x - c.x1; c.x2 = 2 * o.x - c.x2; }
+      else if (c.type === 'LWPOLYLINE') { c.points = c.points.map(p => ({ x: 2 * o.x - p.x, y: p.y })); }
+      else if (c.type === 'ARC') { const s = 180 - (c.endAngle || 90), en = 180 - (c.startAngle || 0); c.startAngle = s; c.endAngle = en; }
+      return c;
+    }
+
+    function offsetEntity(e, d) {
+      const c = JSON.parse(JSON.stringify(e));
+      c.id = uid();
+      if (c.type === 'LINE') {
+        const dx = c.x2 - c.x1, dy = c.y2 - c.y1, len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len * d, ny = dx / len * d;
+        c.x1 += nx; c.y1 += ny; c.x2 += nx; c.y2 += ny;
+      } else if (c.type === 'CIRCLE' || c.type === 'ARC') {
+        c.r = Math.max(0.1, c.r + d);
+      } else if (c.type === 'ELLIPSE') {
+        c.rx = Math.max(0.1, c.rx + d); c.ry = Math.max(0.1, c.ry + d);
+      } else if (c.type === 'LWPOLYLINE') {
+        return translateEntity(c, d, d);
+      } else return translateEntity(c, d, 0);
+      return c;
+    }
+
+    function polyArea(pts) {
+      let s = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        s += a.x * b.y - b.x * a.y;
+      }
+      return Math.abs(s / 2);
+    }
+
+    function drawEntity(e, isSel) {
+      const color = isSel ? '#38bdf8' : (e.color || layerObj(e.layer).color || '#f8fafc');
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = isSel ? 2.6 : 1.5;
+      ctx.setLineDash(isSel ? [6, 3] : (e.layer === 'AXES' ? [10, 5] : []));
+
+      if (e.type === 'LINE') {
+        const a = worldToScreen(e.x1, e.y1), b = worldToScreen(e.x2, e.y2);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      } else if (e.type === 'CIRCLE') {
+        const c = worldToScreen(e.cx, e.cy);
+        ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(1, e.r * state.view.scale), 0, Math.PI * 2); ctx.stroke();
+      } else if (e.type === 'ARC') {
+        const c = worldToScreen(e.cx, e.cy);
+        const sa = -((e.endAngle || 90) * Math.PI / 180);
+        const ea = -((e.startAngle || 0) * Math.PI / 180);
+        ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(1, e.r * state.view.scale), sa, ea); ctx.stroke();
+      } else if (e.type === 'ELLIPSE') {
+        const c = worldToScreen(e.cx, e.cy);
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y, Math.max(1, e.rx * state.view.scale), Math.max(1, e.ry * state.view.scale), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (e.type === 'LWPOLYLINE' && e.points && e.points.length) {
+        ctx.beginPath();
+        e.points.forEach((p, i) => {
+          const s = worldToScreen(p.x, p.y);
+          if (i === 0) ctx.moveTo(s.x, s.y); else ctx.lineTo(s.x, s.y);
+        });
+        if (e.closed) ctx.closePath();
+        ctx.stroke();
+      } else if (e.type === 'POINT') {
+        const s = worldToScreen(e.x, e.y);
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.arc(s.x, s.y, 3.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(s.x - 6, s.y); ctx.lineTo(s.x + 6, s.y); ctx.moveTo(s.x, s.y - 6); ctx.lineTo(s.x, s.y + 6); ctx.stroke();
+      } else if (e.type === 'TEXT') {
+        const s = worldToScreen(e.x, e.y);
+        ctx.setLineDash([]);
+        const px = Math.max(10, Math.min(48, (e.height || 0.45) * state.view.scale));
+        ctx.font = `600 ${px}px Cairo, sans-serif`;
+        ctx.fillText(e.text || '', s.x, s.y);
+      }
+      ctx.setLineDash([]);
+    }
+
+    let rafId = null;
+    function scheduleDraw() {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        draw();
+      });
+    }
+    function draw() {
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      ctx.fillStyle = '#10141c';
+      ctx.fillRect(0, 0, w, h);
+
+      // Adaptive Grid
+      if (state.showGrid) {
+        let step = state.gridStep || 1;
+        while (step * state.view.scale < 22) step *= 2;
+        while (step * state.view.scale > 110) step /= 2;
+        const tl = screenToWorld(0, 0), br = screenToWorld(w, h);
+        const startX = Math.floor(tl.x / step) * step;
+        const startY = Math.floor(br.y / step) * step;
+
+        for (let x = startX; x <= br.x; x += step) {
+          const sx = worldToScreen(x, 0).x;
+          const isMajor = Math.abs(Math.round(x / (step * 5)) * step * 5 - x) < step * 0.01;
+          ctx.strokeStyle = isMajor ? 'rgba(148,163,184,0.18)' : 'rgba(148,163,184,0.08)';
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke();
+        }
+        for (let y = startY; y <= tl.y; y += step) {
+          const sy = worldToScreen(0, y).y;
+          const isMajor = Math.abs(Math.round(y / (step * 5)) * step * 5 - y) < step * 0.01;
+          ctx.strokeStyle = isMajor ? 'rgba(148,163,184,0.18)' : 'rgba(148,163,184,0.08)';
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke();
+        }
+      }
+
+      // UCS Origin Icon
+      const org = worldToScreen(0, 0);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ef4444';
+      ctx.beginPath(); ctx.moveTo(org.x, org.y); ctx.lineTo(org.x + 36, org.y); ctx.stroke();
+      ctx.strokeStyle = '#22c55e';
+      ctx.beginPath(); ctx.moveTo(org.x, org.y); ctx.lineTo(org.x, org.y - 36); ctx.stroke();
+      ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 10px IBM Plex Mono';
+      ctx.fillText('X', org.x + 40, org.y + 3);
+      ctx.fillText('Y', org.x - 3, org.y - 40);
+      ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1;
+      ctx.strokeRect(org.x - 3, org.y - 3, 6, 6);
+
+      // Entities
+      for (const e of state.entities) {
+        if (!isLayerVisible(e.layer)) continue;
+        drawEntity(e, e.id === state.selectedId);
+      }
+
+      // Draft rubberband preview
+      if (state.draftPts.length) {
+        const cur = state.pointerWorld;
+        const p0 = state.draftPts[0];
+        ctx.strokeStyle = '#e2b859';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 4]);
+        if (['line', 'dim', 'dist', 'move', 'copy'].includes(state.tool)) {
+          const a = worldToScreen(p0.x, p0.y), b = worldToScreen(cur.x, cur.y);
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        } else if (state.tool === 'rect') {
+          const a = worldToScreen(p0.x, p0.y), b = worldToScreen(cur.x, cur.y);
+          ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+        } else if (state.tool === 'circle' || state.tool === 'polygon') {
+          const c = worldToScreen(p0.x, p0.y), r = Math.hypot(cur.x - p0.x, cur.y - p0.y);
+          ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(1, r * state.view.scale), 0, Math.PI * 2); ctx.stroke();
+        } else if (state.tool === 'arc') {
+          const c = worldToScreen(p0.x, p0.y), r = Math.hypot(cur.x - p0.x, cur.y - p0.y);
+          ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(1, r * state.view.scale), -Math.PI / 2, 0); ctx.stroke();
+        } else if (state.tool === 'ellipse') {
+          const c = worldToScreen(p0.x, p0.y);
+          ctx.beginPath(); ctx.ellipse(c.x, c.y, Math.max(1, Math.abs(cur.x - p0.x) * state.view.scale), Math.max(1, Math.abs(cur.y - p0.y) * state.view.scale), 0, 0, Math.PI * 2); ctx.stroke();
+        } else if (state.tool === 'polyline' || state.tool === 'area') {
+          ctx.beginPath();
+          state.draftPts.forEach((p, i) => {
+            const s = worldToScreen(p.x, p.y);
+            if (i === 0) ctx.moveTo(s.x, s.y); else ctx.lineTo(s.x, s.y);
+          });
+          const sCur = worldToScreen(cur.x, cur.y);
+          ctx.lineTo(sCur.x, sCur.y);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        // Live distance/angle HUD
+        const last = state.draftPts[state.draftPts.length - 1];
+        const dx = cur.x - last.x, dy = cur.y - last.y;
+        const d = Math.hypot(dx, dy);
+        const ang = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+        hudMeasure.style.display = 'block';
+        hudMeasure.textContent = `L: ${d.toFixed(2)} m | ∠ ${ang.toFixed(1)}°`;
+      } else {
+        hudMeasure.style.display = 'none';
+      }
+
+      // OSNAP Marker
+      if (state.osnapHit) {
+        const s = worldToScreen(state.osnapHit.x, state.osnapHit.y);
+        ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 2;
+        if (state.osnapHit.kind === 'end') ctx.strokeRect(s.x - 5, s.y - 5, 10, 10);
+        else if (state.osnapHit.kind === 'mid') {
+          ctx.beginPath(); ctx.moveTo(s.x, s.y - 6); ctx.lineTo(s.x - 6, s.y + 5); ctx.lineTo(s.x + 6, s.y + 5); ctx.closePath(); ctx.stroke();
+        } else {
+          ctx.beginPath(); ctx.arc(s.x, s.y, 6, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+
+      document.getElementById('stCount').textContent = 'ENT: ' + state.entities.length;
+      document.getElementById('stLayer').textContent = 'LAYER: ' + state.activeLayer;
+    }
+
+    function setTool(t) {
+      state.tool = t;
+      state.draftPts = [];
+      canvas.classList.toggle('pan-cursor', t === 'pan');
+      hudTool.innerHTML = 'الأداة: <strong>' + (TOOL_LABELS[t] || t) + '</strong>';
+      renderRibbon();
+      draw();
+    }
+
+    function handleCanvasClick(rawWorld) {
+      const anchor = state.draftPts.length ? state.draftPts[state.draftPts.length - 1] : null;
+      const pt = applyConstraints(rawWorld, anchor);
+
+      if (state.tool === 'select') {
+        state.selectedId = hitTest(rawWorld.x, rawWorld.y);
+        renderProps(); draw(); return;
+      }
+      if (state.tool === 'erase') {
+        const id = hitTest(rawWorld.x, rawWorld.y);
+        if (id) { pushUndo(); state.entities = state.entities.filter(e => e.id !== id); if (state.selectedId === id) state.selectedId = null; persist(); renderProps(); draw(); logCmd('تم حذف العنصر.', 'ok'); }
+        return;
+      }
+      if (state.tool === 'offset') {
+        const id = hitTest(rawWorld.x, rawWorld.y);
+        const target = state.entities.find(e => e.id === id);
+        if (target) { pushUndo(); const copy = offsetEntity(target, state.offsetDist); state.entities.push(copy); state.selectedId = copy.id; persist(); renderProps(); draw(); logCmd(`OFFSET ${state.offsetDist}m`, 'ok'); }
+        return;
+      }
+      if (state.tool === 'rotate') {
+        const id = hitTest(rawWorld.x, rawWorld.y);
+        if (id) { pushUndo(); state.entities = state.entities.map(e => e.id === id ? rotateEntity(e, 45) : e); state.selectedId = id; persist(); renderProps(); draw(); logCmd('ROTATE 45°', 'ok'); }
+        return;
+      }
+      if (state.tool === 'scale') {
+        const id = hitTest(rawWorld.x, rawWorld.y);
+        if (id) { pushUndo(); state.entities = state.entities.map(e => e.id === id ? scaleEntity(e, 1.25) : e); state.selectedId = id; persist(); renderProps(); draw(); logCmd('SCALE 1.25x', 'ok'); }
+        return;
+      }
+      if (state.tool === 'mirror') {
+        const id = hitTest(rawWorld.x, rawWorld.y);
+        if (id) { pushUndo(); state.entities = state.entities.map(e => e.id === id ? mirrorEntityH(e) : e); state.selectedId = id; persist(); renderProps(); draw(); logCmd('MIRROR Horizontal', 'ok'); }
+        return;
+      }
+      if (state.tool === 'point') {
+        pushUndo();
+        state.entities.push({ id: uid(), type: 'POINT', layer: state.activeLayer, color: layerObj(state.activeLayer).color, x: pt.x, y: pt.y });
+        persist(); draw(); logCmd(`POINT (${pt.x}, ${pt.y})`, 'ok'); return;
+      }
+      if (state.tool === 'text') {
+        const txt = prompt('أدخل النص الهندسي:', 'نقطة');
+        if (txt && txt.trim()) {
+          pushUndo();
+          state.entities.push({ id: uid(), type: 'TEXT', layer: state.activeLayer, color: layerObj(state.activeLayer).color, x: pt.x, y: pt.y, text: txt.trim(), height: 0.45 });
+          persist(); draw(); logCmd(`TEXT "${txt.trim()}"`, 'ok');
+        }
+        return;
+      }
+
+      if (['move', 'copy'].includes(state.tool)) {
+        if (!state.selectedId) {
+          const id = hitTest(rawWorld.x, rawWorld.y);
+          if (id) { state.selectedId = id; renderProps(); draw(); logCmd('حدد نقطة الأساس ثم نقطة الوجهة.'); }
+          return;
+        }
+        if (!state.draftPts.length) { state.draftPts.push(pt); draw(); return; }
+        const p0 = state.draftPts[0], dx = pt.x - p0.x, dy = pt.y - p0.y;
+        const target = state.entities.find(e => e.id === state.selectedId);
+        if (target) {
+          pushUndo();
+          if (state.tool === 'move') state.entities = state.entities.map(e => e.id === target.id ? translateEntity(e, dx, dy) : e);
+          else { const c = translateEntity(target, dx, dy); c.id = uid(); state.entities.push(c); state.selectedId = c.id; }
+          persist(); renderProps(); logCmd(`${state.tool.toUpperCase()} (${dx.toFixed(2)}, ${dy.toFixed(2)})`, 'ok');
+        }
+        state.draftPts = []; draw(); return;
+      }
+
+      if (state.tool === 'polyline' || state.tool === 'area') {
+        state.draftPts.push(pt);
+        if (state.tool === 'area' && state.draftPts.length >= 3) {
+          logCmd(`المساحة الحالية: ${polyArea(state.draftPts).toFixed(2)} m² (انقر مزدوجاً أو Enter للإنهاء)`);
+        }
+        draw(); return;
+      }
+
+      if (!state.draftPts.length) { state.draftPts.push(pt); draw(); return; }
+      const p0 = state.draftPts[0];
+      state.draftPts = [];
+
+      if (state.tool === 'dist') {
+        const d = Math.hypot(pt.x - p0.x, pt.y - p0.y);
+        logCmd(`DIST = ${d.toFixed(3)} m | ΔX=${(pt.x - p0.x).toFixed(2)} ΔY=${(pt.y - p0.y).toFixed(2)}`, 'ok');
+        showToast(`المسافة: ${d.toFixed(2)} م`);
+        draw(); return;
+      }
+
+      pushUndo();
+      const col = layerObj(state.activeLayer).color;
+      if (state.tool === 'line') {
+        state.entities.push({ id: uid(), type: 'LINE', layer: state.activeLayer, color: col, x1: p0.x, y1: p0.y, x2: pt.x, y2: pt.y });
+      } else if (state.tool === 'rect') {
+        state.entities.push({ id: uid(), type: 'LWPOLYLINE', layer: state.activeLayer, color: col, closed: true, points: [{x:p0.x,y:p0.y},{x:pt.x,y:p0.y},{x:pt.x,y:pt.y},{x:p0.x,y:pt.y}] });
+      } else if (state.tool === 'circle') {
+        state.entities.push({ id: uid(), type: 'CIRCLE', layer: state.activeLayer, color: col, cx: p0.x, cy: p0.y, r: Math.max(0.1, Math.hypot(pt.x - p0.x, pt.y - p0.y)) });
+      } else if (state.tool === 'arc') {
+        state.entities.push({ id: uid(), type: 'ARC', layer: state.activeLayer, color: col, cx: p0.x, cy: p0.y, r: Math.max(0.1, Math.hypot(pt.x - p0.x, pt.y - p0.y)), startAngle: 0, endAngle: 90 });
+      } else if (state.tool === 'ellipse') {
+        state.entities.push({ id: uid(), type: 'ELLIPSE', layer: state.activeLayer, color: col, cx: p0.x, cy: p0.y, rx: Math.max(0.1, Math.abs(pt.x - p0.x)), ry: Math.max(0.1, Math.abs(pt.y - p0.y)) });
+      } else if (state.tool === 'polygon') {
+        const r = Math.max(0.2, Math.hypot(pt.x - p0.x, pt.y - p0.y));
+        const n = Math.max(3, state.polygonSides || 6);
+        const pts = [];
+        for (let i = 0; i < n; i++) { const a = (i * 2 * Math.PI) / n; pts.push({ x: p0.x + r * Math.cos(a), y: p0.y + r * Math.sin(a) }); }
+        state.entities.push({ id: uid(), type: 'LWPOLYLINE', layer: state.activeLayer, color: col, closed: true, points: pts });
+      } else if (state.tool === 'dim') {
+        const d = Math.hypot(pt.x - p0.x, pt.y - p0.y);
+        state.entities.push({ id: uid(), type: 'LINE', layer: 'DIMS', color: '#22d3ee', x1: p0.x, y1: p0.y, x2: pt.x, y2: pt.y });
+        state.entities.push({ id: uid(), type: 'TEXT', layer: 'DIMS', color: '#22d3ee', x: (p0.x + pt.x) / 2, y: (p0.y + pt.y) / 2 + 0.25, text: d.toFixed(2) + ' m', height: 0.4 });
+      }
+      persist(); renderProps(); draw();
+    }
+
+    function finishMultiPoint() {
+      if (state.tool === 'polyline' && state.draftPts.length >= 2) {
+        pushUndo();
+        state.entities.push({ id: uid(), type: 'LWPOLYLINE', layer: state.activeLayer, color: layerObj(state.activeLayer).color, closed: false, points: state.draftPts.slice() });
+        persist(); logCmd(`تم رسم POLYLINE (${state.draftPts.length} نقاط)`, 'ok');
+      } else if (state.tool === 'area' && state.draftPts.length >= 3) {
+        const a = polyArea(state.draftPts);
+        logCmd(`AREA = ${a.toFixed(3)} m² (${(a / 4200.833).toFixed(4)} فدان)`, 'ok');
+        showToast(`المساحة: ${a.toFixed(2)} م²`);
+      }
+      state.draftPts = []; draw();
+    }
+
+    function parsePair(s) {
+      if (!s) return null;
+      const p = s.split(',').map(Number);
+      if (p.length !== 2 || p.some(isNaN)) return null;
+      return { x: p[0], y: p[1] };
+    }
+
+    function runCommand(raw) {
+      const line = raw.trim();
+      if (!line) return;
+      logCmd('> ' + line);
+      const parts = line.split(/\s+/);
+      const cmd = parts[0].toUpperCase();
+      const args = parts.slice(1);
+
+      if (cmd === 'HELP' || cmd === 'H') {
+        logCmd('أمثلة: L 0,0 10,5 | C 5,5 3 | REC 0,0 8,6 | EL 5,5 3,1.5 | POL 5,5 2 6 | T 2,2 نص | M 1,0 | RO 45 | SC 1.5 | ZE | SAVE', 'ok');
+        return;
+      }
+      if (cmd === 'L' || cmd === 'LINE') {
+        const a = parsePair(args[0]), b = parsePair(args[1]);
+        if (a && b) { pushUndo(); state.entities.push({ id: uid(), type: 'LINE', layer: state.activeLayer, color: layerObj(state.activeLayer).color, x1: a.x, y1: a.y, x2: b.x, y2: b.y }); persist(); draw(); logCmd('تم رسم الخط.', 'ok'); }
+        else setTool('line');
+        return;
+      }
+      if (cmd === 'PL' || cmd === 'POLYLINE') { setTool('polyline'); return; }
+      if (cmd === 'REC' || cmd === 'RECTANG') {
+        const a = parsePair(args[0]), b = parsePair(args[1]);
+        if (a && b) { pushUndo(); state.entities.push({ id: uid(), type: 'LWPOLYLINE', layer: state.activeLayer, color: layerObj(state.activeLayer).color, closed: true, points: [{x:a.x,y:a.y},{x:b.x,y:a.y},{x:b.x,y:b.y},{x:a.x,y:b.y}] }); persist(); draw(); logCmd('تم رسم المستطيل.', 'ok'); }
+        else setTool('rect');
+        return;
+      }
+      if (cmd === 'C' || cmd === 'CIRCLE') {
+        const c = parsePair(args[0]), r = Number(args[1]);
+        if (c && r > 0) { pushUndo(); state.entities.push({ id: uid(), type: 'CIRCLE', layer: state.activeLayer, color: layerObj(state.activeLayer).color, cx: c.x, cy: c.y, r }); persist(); draw(); logCmd('تم رسم الدائرة.', 'ok'); }
+        else setTool('circle');
+        return;
+      }
+      if (cmd === 'A' || cmd === 'ARC') {
+        const c = parsePair(args[0]), r = Number(args[1]);
+        if (c && r > 0) { pushUndo(); state.entities.push({ id: uid(), type: 'ARC', layer: state.activeLayer, color: layerObj(state.activeLayer).color, cx: c.x, cy: c.y, r, startAngle: 0, endAngle: 90 }); persist(); draw(); logCmd('تم رسم القوس.', 'ok'); }
+        else setTool('arc');
+        return;
+      }
+      if (cmd === 'EL' || cmd === 'ELLIPSE') {
+        const c = parsePair(args[0]), rr = parsePair(args[1]);
+        if (c && rr) { pushUndo(); state.entities.push({ id: uid(), type: 'ELLIPSE', layer: state.activeLayer, color: layerObj(state.activeLayer).color, cx: c.x, cy: c.y, rx: Math.abs(rr.x), ry: Math.abs(rr.y) }); persist(); draw(); logCmd('تم رسم البيضاوي.', 'ok'); }
+        else setTool('ellipse');
+        return;
+      }
+      if (cmd === 'POL' || cmd === 'POLYGON') {
+        const c = parsePair(args[0]), r = Number(args[1]), n = Math.max(3, parseInt(args[2] || '6', 10));
+        if (c && r > 0) {
+          const pts = []; for (let i = 0; i < n; i++) { const a = (i * 2 * Math.PI) / n; pts.push({ x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a) }); }
+          pushUndo(); state.entities.push({ id: uid(), type: 'LWPOLYLINE', layer: state.activeLayer, color: layerObj(state.activeLayer).color, closed: true, points: pts }); persist(); draw(); logCmd(`تم رسم مضلع (${n} أضلاع).`, 'ok');
+        } else setTool('polygon');
+        return;
+      }
+      if (cmd === 'PO' || cmd === 'POINT') {
+        const p = parsePair(args[0]);
+        if (p) { pushUndo(); state.entities.push({ id: uid(), type: 'POINT', layer: state.activeLayer, color: layerObj(state.activeLayer).color, x: p.x, y: p.y }); persist(); draw(); logCmd('تمت إضافة النقطة.', 'ok'); }
+        else setTool('point');
+        return;
+      }
+      if (cmd === 'T' || cmd === 'TEXT') {
+        const p = parsePair(args[0]), txt = args.slice(1).join(' ');
+        if (p && txt) { pushUndo(); state.entities.push({ id: uid(), type: 'TEXT', layer: state.activeLayer, color: layerObj(state.activeLayer).color, x: p.x, y: p.y, text: txt, height: 0.45 }); persist(); draw(); logCmd('تمت إضافة النص.', 'ok'); }
+        else setTool('text');
+        return;
+      }
+      if (cmd === 'DIM' || cmd === 'DIMLINEAR') {
+        const a = parsePair(args[0]), b = parsePair(args[1]);
+        if (a && b) {
+          const d = Math.hypot(b.x - a.x, b.y - a.y);
+          pushUndo();
+          state.entities.push({ id: uid(), type: 'LINE', layer: 'DIMS', color: '#22d3ee', x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+          state.entities.push({ id: uid(), type: 'TEXT', layer: 'DIMS', color: '#22d3ee', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 0.25, text: d.toFixed(2) + ' m', height: 0.4 });
+          persist(); draw(); logCmd(`تم تثبيت بُعد ${d.toFixed(2)} m`, 'ok');
+        } else setTool('dim');
+        return;
+      }
+      if (cmd === 'M' || cmd === 'MOVE') {
+        const d = parsePair(args[0]);
+        if (d && state.selectedId) { pushUndo(); state.entities = state.entities.map(e => e.id === state.selectedId ? translateEntity(e, d.x, d.y) : e); persist(); draw(); logCmd('تم التحريك.', 'ok'); }
+        else setTool('move');
+        return;
+      }
+      if (cmd === 'CO' || cmd === 'COPY') {
+        const d = parsePair(args[0]);
+        if (d && state.selectedId) {
+          const t = state.entities.find(e => e.id === state.selectedId);
+          if (t) { pushUndo(); const c = translateEntity(t, d.x, d.y); c.id = uid(); state.entities.push(c); state.selectedId = c.id; persist(); draw(); logCmd('تم النسخ.', 'ok'); }
+        } else setTool('copy');
+        return;
+      }
+      if (cmd === 'O' || cmd === 'OFFSET') {
+        const d = Number(args[0]);
+        if (!isNaN(d) && d !== 0) {
+          state.offsetDist = d;
+          if (state.selectedId) {
+            const t = state.entities.find(e => e.id === state.selectedId);
+            if (t) { pushUndo(); const c = offsetEntity(t, d); state.entities.push(c); state.selectedId = c.id; persist(); draw(); logCmd(`OFFSET ${d}`, 'ok'); return; }
+          }
+        }
+        setTool('offset'); return;
+      }
+      if (cmd === 'RO' || cmd === 'ROTATE') {
+        const ang = Number(args[0]);
+        if (!isNaN(ang) && state.selectedId) { pushUndo(); state.entities = state.entities.map(e => e.id === state.selectedId ? rotateEntity(e, ang) : e); persist(); draw(); logCmd(`ROTATE ${ang}°`, 'ok'); }
+        else setTool('rotate');
+        return;
+      }
+      if (cmd === 'SC' || cmd === 'SCALE') {
+        const f = Number(args[0]);
+        if (f > 0 && state.selectedId) { pushUndo(); state.entities = state.entities.map(e => e.id === state.selectedId ? scaleEntity(e, f) : e); persist(); draw(); logCmd(`SCALE ${f}x`, 'ok'); }
+        else setTool('scale');
+        return;
+      }
+      if (cmd === 'MI' || cmd === 'MIRROR') {
+        if (state.selectedId) { pushUndo(); state.entities = state.entities.map(e => e.id === state.selectedId ? mirrorEntityH(e) : e); persist(); draw(); logCmd('MIRROR تم الانعكاس.', 'ok'); }
+        else setTool('mirror');
+        return;
+      }
+      if (cmd === 'E' || cmd === 'ERASE') {
+        if (state.selectedId) { pushUndo(); state.entities = state.entities.filter(e => e.id !== state.selectedId); state.selectedId = null; persist(); renderProps(); draw(); logCmd('تم الحذف.', 'ok'); }
+        else setTool('erase');
+        return;
+      }
+      if (cmd === 'DI' || cmd === 'DIST') {
+        const a = parsePair(args[0]), b = parsePair(args[1]);
+        if (a && b) logCmd(`DIST = ${Math.hypot(b.x - a.x, b.y - a.y).toFixed(3)} m`, 'ok');
+        else setTool('dist');
+        return;
+      }
+      if (cmd === 'AA' || cmd === 'AREA') { setTool('area'); return; }
+      if (cmd === 'Z' || cmd === 'ZE' || cmd === 'ZOOM') { zoomExtents(); logCmd('ZOOM EXTENTS', 'ok'); return; }
+      if (cmd === 'U' || cmd === 'UNDO') { undo(); return; }
+      if (cmd === 'REDO') { redo(); return; }
+      if (cmd === 'GRID' || cmd === 'F7') { toggleFlag('showGrid', 'tgGrid'); return; }
+      if (cmd === 'ORTHO' || cmd === 'F8') { toggleFlag('ortho', 'tgOrtho'); return; }
+      if (cmd === 'SNAP' || cmd === 'F9') { toggleFlag('snapGrid', 'tgSnap'); return; }
+      if (cmd === 'OSNAP' || cmd === 'F3') { toggleFlag('osnap', 'tgOsnap'); return; }
+      if (cmd === 'NEW') { newDrawing(); return; }
+      if (cmd === 'SAVE' || cmd === 'QSAVE') { exportDxf(); return; }
+      if (cmd === 'PNG' || cmd === 'EXPORT') { exportPng(); return; }
+      logCmd(`أمر غير معروف: ${cmd} (اكتب HELP لعرض الأوامر)`, 'err');
+    }
+
+    function toggleFlag(key, btnId) {
+      state[key] = !state[key];
+      document.getElementById(btnId).classList.toggle('on', state[key]);
+      draw();
+    }
+
+    function newDrawing() {
+      pushUndo();
+      state.entities = [];
+      state.selectedId = null;
+      state.draftPts = [];
+      fileNameEl.value = 'Drawing_New.dxf';
+      persist(); renderProps(); draw();
+      showToast('تم فتح لوحة رسم جديدة.');
+    }
+
+    function exportDxf() {
+      const lines = ['0', 'SECTION', '2', 'ENTITIES'];
+      state.entities.forEach(e => {
+        if (e.type === 'LINE') {
+          lines.push('0','LINE','8',e.layer||'0','10',String(e.x1),'20',String(e.y1),'30','0','11',String(e.x2),'21',String(e.y2),'31','0');
+        } else if (e.type === 'CIRCLE') {
+          lines.push('0','CIRCLE','8',e.layer||'0','10',String(e.cx),'20',String(e.cy),'30','0','40',String(e.r));
+        } else if (e.type === 'ARC') {
+          lines.push('0','ARC','8',e.layer||'0','10',String(e.cx),'20',String(e.cy),'30','0','40',String(e.r),'50',String(e.startAngle||0),'51',String(e.endAngle||90));
+        } else if (e.type === 'POINT') {
+          lines.push('0','POINT','8',e.layer||'0','10',String(e.x),'20',String(e.y),'30','0');
+        } else if (e.type === 'TEXT') {
+          lines.push('0','TEXT','8',e.layer||'0','10',String(e.x),'20',String(e.y),'30','0','40',String(e.height||0.45),'1',String(e.text||''));
+        } else if (e.type === 'LWPOLYLINE' && e.points && e.points.length) {
+          lines.push('0','LWPOLYLINE','8',e.layer||'0','90',String(e.points.length),'70',e.closed?'1':'0');
+          e.points.forEach(p => lines.push('10',String(p.x),'20',String(p.y)));
+        } else if (e.type === 'ELLIPSE') {
+          const pts = []; for (let i = 0; i < 24; i++) { const a = i * Math.PI * 2 / 24; pts.push({x: e.cx + e.rx * Math.cos(a), y: e.cy + e.ry * Math.sin(a)}); }
+          lines.push('0','LWPOLYLINE','8',e.layer||'0','90',String(pts.length),'70','1');
+          pts.forEach(p => lines.push('10',String(p.x),'20',String(p.y)));
+        }
+      });
+      lines.push('0','ENDSEC','0','EOF');
+      const blob = new Blob([lines.join('\r\n')], { type: 'application/dxf' });
+      const a = document.createElement('a');
+      const name = (fileNameEl.value.trim() || 'drawing').replace(/\.dxf$/i, '') + '.dxf';
+      a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      showToast('تم حفظ ملف ' + name);
+      logCmd('SAVE -> ' + name, 'ok');
+    }
+
+    function exportPng() {
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = (fileNameEl.value.trim() || 'drawing').replace(/\.[^.]+$/, '') + '.png';
+      a.click();
+      showToast('تم تصدير صورة PNG بنجاح.');
+    }
+
+    function parseDxfText(text) {
+      const lines = text.replace(/\r/g, '').split('\n').map(s => s.trim());
+      const out = [];
+      let i = 0, inEntities = false;
+      while (i < lines.length - 1) {
+        const code = lines[i], val = lines[i + 1]; i += 2;
+        if (code === '2' && val === 'ENTITIES') { inEntities = true; continue; }
+        if (inEntities && code === '0' && val === 'ENDSEC') break;
+        if (!inEntities || code !== '0') continue;
+        const type = val.toUpperCase();
+        const pairs = [];
+        while (i < lines.length - 1 && lines[i] !== '0') { pairs.push([lines[i], lines[i + 1]]); i += 2; }
+        const get = c => { const f = pairs.find(p => p[0] === c); return f ? f[1] : undefined; };
+        const layer = get('8') || '0';
+        const aci = parseInt(get('62') || '', 10);
+        const color = ACI_HEX[aci] || layerObj(layer).color || '#f8fafc';
+        if (type === 'LINE') out.push({ id: uid(), type: 'LINE', layer, color, x1: +get('10')||0, y1: +get('20')||0, x2: +get('11')||0, y2: +get('21')||0 });
+        else if (type === 'CIRCLE') out.push({ id: uid(), type: 'CIRCLE', layer, color, cx: +get('10')||0, cy: +get('20')||0, r: +get('40')||1 });
+        else if (type === 'ARC') out.push({ id: uid(), type: 'ARC', layer, color, cx: +get('10')||0, cy: +get('20')||0, r: +get('40')||1, startAngle: +get('50')||0, endAngle: +get('51')||90 });
+        else if (type === 'POINT') out.push({ id: uid(), type: 'POINT', layer, color, x: +get('10')||0, y: +get('20')||0 });
+        else if (type === 'TEXT' || type === 'MTEXT') out.push({ id: uid(), type: 'TEXT', layer, color, x: +get('10')||0, y: +get('20')||0, height: +get('40')||0.45, text: (get('1')||'').replace(/\\P/g, ' ') });
+        else if (type === 'LWPOLYLINE') {
+          const pts = []; let cx = null;
+          pairs.forEach(([c, v]) => { if (c === '10') cx = +v||0; else if (c === '20' && cx !== null) { pts.push({ x: cx, y: +v||0 }); cx = null; } });
+          if (pts.length) out.push({ id: uid(), type: 'LWPOLYLINE', layer, color, closed: (parseInt(get('70')||'0',10) & 1) === 1, points: pts });
+        }
+        if (!state.layers.find(l => l.name === layer)) state.layers.push({ name: layer, color, visible: true });
+      }
+      return out;
+    }
+
+    function icon(d) { return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`; }
+
+    function tbtn(id, label, svg, extra = '') {
+      const act = state.tool === id ? 'active' : '';
+      return `<button class="tbtn ${act} ${extra}" data-tool="${id}">${icon(svg)}<span>${label}</span></button>`;
+    }
+
+    function renderRibbon() {
+      const body = document.getElementById('ribbonBody');
+      const tab = state.activeTab;
+      if (tab === 'home') {
+        body.innerHTML = `
+          <div class="rgroup">
+            ${tbtn('select','تحديد','<path d="M5 3l14 9-6 2-2 6z"/>')}
+            ${tbtn('pan','تحريك','<path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 9.5V6a2 2 0 0 0-4 0v8l-1.5-1.5a2 2 0 0 0-2.8 2.8L7 21h9a4 4 0 0 0 4-4v-6"/>')}
+          </div>
+          <div class="rgroup">
+            ${tbtn('line','خط','<line x1="4" y1="20" x2="20" y2="4"/>')}
+            ${tbtn('polyline','متعدد','<polyline points="3 18 9 6 15 14 21 4"/>')}
+            ${tbtn('rect','مستطيل','<rect x="4" y="6" width="16" height="12"/>')}
+            ${tbtn('circle','دائرة','<circle cx="12" cy="12" r="8"/>')}
+            ${tbtn('arc','قوس','<path d="M4 18A10 10 0 0 1 18 4"/>')}
+            ${tbtn('ellipse','بيضاوي','<ellipse cx="12" cy="12" rx="9" ry="5"/>')}
+            ${tbtn('polygon','مضلع','<polygon points="12 3 20 8 20 16 12 21 4 16 4 8"/>')}
+            ${tbtn('point','نقطة','<circle cx="12" cy="12" r="2"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="4" y1="12" x2="20" y2="12"/>')}
+          </div>
+          <div class="rgroup">
+            ${tbtn('move','نقل','<polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/>')}
+            ${tbtn('copy','نسخ','<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>')}
+            ${tbtn('erase','مسح','<path d="M20 20H7L3 16l9-9 8 8-4 4"/>','danger')}
+          </div>`;
+      } else if (tab === 'modify') {
+        body.innerHTML = `
+          <div class="rgroup">
+            ${tbtn('move','تحريك','<line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/>')}
+            ${tbtn('copy','نسخ','<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>')}
+            ${tbtn('offset','إزاحة','<rect x="4" y="4" width="12" height="12"/><rect x="8" y="8" width="12" height="12"/>')}
+            ${tbtn('rotate','تدوير','<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><polyline points="21 3 21 8 16 8"/>')}
+            ${tbtn('scale','مقياس','<polyline points="15 3 21 3 21 9"/><line x1="14" y1="10" x2="21" y2="3"/><rect x="3" y="10" width="11" height="11"/>')}
+            ${tbtn('mirror','مرآة','<line x1="12" y1="3" x2="12" y2="21"/><polygon points="3 18 9 12 3 6"/><polygon points="21 18 15 12 21 6"/>')}
+            ${tbtn('erase','مسح','<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/>','danger')}
+          </div>
+          <div class="rgroup">
+            <label style="font-size:11px;color:#cbd5e1">مسافة الإزاحة:</label>
+            <input type="number" step="0.1" id="inpOffset" class="num-input" style="width:64px" value="${state.offsetDist}" />
+            <label style="font-size:11px;color:#cbd5e1">أضلاع المضلع:</label>
+            <input type="number" min="3" max="24" id="inpSides" class="num-input" style="width:56px" value="${state.polygonSides}" />
+          </div>`;
+        document.getElementById('inpOffset').onchange = e => state.offsetDist = parseFloat(e.target.value) || 1;
+        document.getElementById('inpSides').onchange = e => state.polygonSides = Math.max(3, parseInt(e.target.value, 10) || 6);
+      } else if (tab === 'annotate') {
+        body.innerHTML = `
+          <div class="rgroup">
+            ${tbtn('text','نص','<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/>')}
+            ${tbtn('dim','بُعد','<line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="7" x2="3" y2="17"/><line x1="21" y1="7" x2="21" y2="17"/>')}
+            ${tbtn('dist','قياس','<path d="M21.3 8.7 8.7 21.3a1 1 0 0 1-1.4 0L2.7 16.7a1 1 0 0 1 0-1.4L15.3 2.7a1 1 0 0 1 1.4 0l4.6 4.6a1 1 0 0 1 0 1.4z"/>')}
+            ${tbtn('area','مساحة','<polygon points="4 18 8 6 18 4 20 16"/>')}
+          </div>`;
+      } else if (tab === 'layers') {
+        const opts = state.layers.map(l => `<option value="${l.name}" ${l.name === state.activeLayer ? 'selected' : ''}>${l.name}</option>`).join('');
+        body.innerHTML = `
+          <div class="rgroup">
+            <label style="font-size:11px;color:#cbd5e1">الطبقة النشطة:</label>
+            <select id="selLayer" class="layer-select">${opts}</select>
+            <input id="newLayerName" class="layer-select" placeholder="اسم طبقة جديدة" style="width:120px" />
+            <input type="color" id="newLayerColor" value="#38bdf8" style="height:30px;width:34px;border:none;background:none;cursor:pointer" />
+            <button class="qbtn qbtn-gold" id="btnAddLayer">إضافة طبقة</button>
+          </div>`;
+        document.getElementById('selLayer').onchange = e => { state.activeLayer = e.target.value; persist(); renderProps(); draw(); };
+        document.getElementById('btnAddLayer').onclick = () => {
+          const n = document.getElementById('newLayerName').value.trim().toUpperCase();
+          const c = document.getElementById('newLayerColor').value;
+          if (!n) return;
+          if (!state.layers.find(l => l.name === n)) state.layers.push({ name: n, color: c, visible: true });
+          state.activeLayer = n;
+          persist(); renderRibbon(); renderProps(); draw();
+          showToast('تم تفعيل الطبقة ' + n);
+        };
+      } else if (tab === 'view') {
+        body.innerHTML = `
+          <div class="rgroup">
+            <button class="qbtn" id="rvZoomIn">تكبير +</button>
+            <button class="qbtn" id="rvZoomOut">تصغير -</button>
+            <button class="qbtn qbtn-gold" id="rvZoomExt">احتواء الكل ZE</button>
+            <button class="qbtn" id="rvGrid">شبكة GRID</button>
+            <button class="qbtn" id="rvOrtho">متعامد ORTHO</button>
+            <button class="qbtn" id="rvOsnap">التقاط OSNAP</button>
+          </div>`;
+        document.getElementById('rvZoomIn').onclick = () => { state.view.scale = Math.min(500, state.view.scale * 1.25); draw(); };
+        document.getElementById('rvZoomOut').onclick = () => { state.view.scale = Math.max(2, state.view.scale / 1.25); draw(); };
+        document.getElementById('rvZoomExt').onclick = zoomExtents;
+        document.getElementById('rvGrid').onclick = () => toggleFlag('showGrid', 'tgGrid');
+        document.getElementById('rvOrtho').onclick = () => toggleFlag('ortho', 'tgOrtho');
+        document.getElementById('rvOsnap').onclick = () => toggleFlag('osnap', 'tgOsnap');
+      } else if (tab === 'output') {
+        body.innerHTML = `
+          <div class="rgroup">
+            <button class="qbtn qbtn-gold" id="roDxf">حفظ DXF للهاتف</button>
+            <button class="qbtn" id="roPng">تصدير PNG</button>
+            <button class="qbtn" id="roPrint">طباعة / PDF</button>
+            <button class="qbtn" id="roSample">تحميل نموذج معماري</button>
+          </div>`;
+        document.getElementById('roDxf').onclick = exportDxf;
+        document.getElementById('roPng').onclick = exportPng;
+        document.getElementById('roPrint').onclick = () => window.print();
+        document.getElementById('roSample').onclick = () => {
+          pushUndo(); state.entities = JSON.parse(JSON.stringify(SAMPLE_ENTITIES)); state.layers = JSON.parse(JSON.stringify(DEFAULT_LAYERS));
+          persist(); zoomExtents(); renderProps(); showToast('تم تحميل المخطط المعماري النموذجي.');
+        };
+      }
+
+      body.querySelectorAll('[data-tool]').forEach(btn => {
+        btn.onclick = () => setTool(btn.getAttribute('data-tool'));
+      });
+    }
+
+    function renderProps() {
+      const sel = state.entities.find(e => e.id === state.selectedId);
+      let html = '';
+      if (sel) {
+        const layerOpts = state.layers.map(l => `<option value="${l.name}" ${l.name === sel.layer ? 'selected' : ''}>${l.name}</option>`).join('');
+        html += `
+          <div class="pbox">
+            <div class="pbox-title"><span>العنصر المحدد</span><span class="mono" style="color:#38bdf8">${sel.type}</span></div>
+            <div class="prow"><label>الطبقة</label><select id="pEntLayer" class="layer-select" style="width:120px">${layerOpts}</select></div>
+            <div class="prow"><label>اللون</label><input type="color" id="pEntColor" value="${sel.color || layerObj(sel.layer).color}" style="width:42px;height:24px;border:none;background:none;cursor:pointer" /></div>
+            <div class="pgrid">
+              <button class="qbtn" id="pRot">تدوير 45°</button>
+              <button class="qbtn" id="pScale">تكبير 1.25x</button>
+              <button class="qbtn" id="pMirror">مرآة أفقية</button>
+              <button class="qbtn" id="pOffset">إزاحة</button>
+              <button class="qbtn" id="pCopy">نسخ</button>
+              <button class="qbtn" id="pDel" style="border-color:#ef4444;color:#fecaca">حذف</button>
+            </div>
+          </div>`;
+      } else {
+        html += `<div class="pbox" style="color:#94a3b8;text-align:center">اختر عنصراً من اللوحة لعرض خصائصه أو تعديله</div>`;
+      }
+
+      html += `<div class="pbox"><div class="pbox-title"><span>الطبقات (Layers)</span><span>${state.layers.length}</span></div>`;
+      state.layers.forEach(l => {
+        html += `<div class="layer-item ${l.name === state.activeLayer ? 'active' : ''}" data-layer="${l.name}">
+          <div style="display:flex;align-items:center;gap:6px"><span class="swatch" style="background:${l.color}"></span><span class="mono">${l.name}</span></div>
+          <button class="qbtn" data-vis="${l.name}" style="height:22px;padding:0 6px">${l.visible !== false ? 'إخفاء' : 'إظهار'}</button>
+        </div>`;
+      });
+      html += `</div>`;
+      html += `<div class="pbox"><div class="pbox-title"><span>معلومات اللوحة</span></div>
+        <div class="prow"><label>عدد العناصر</label><span class="mono">${state.entities.length}</span></div>
+        <div class="prow"><label>المطور</label><span style="color:#e2b859;font-weight:700">م. علاء</span></div>
+      </div>`;
+
+      propsBody.innerHTML = html;
+
+      if (sel) {
+        document.getElementById('pEntLayer').onchange = e => { pushUndo(); sel.layer = e.target.value; persist(); draw(); };
+        document.getElementById('pEntColor').onchange = e => { pushUndo(); sel.color = e.target.value; persist(); draw(); };
+        document.getElementById('pRot').onclick = () => { pushUndo(); state.entities = state.entities.map(x => x.id === sel.id ? rotateEntity(x, 45) : x); persist(); draw(); };
+        document.getElementById('pScale').onclick = () => { pushUndo(); state.entities = state.entities.map(x => x.id === sel.id ? scaleEntity(x, 1.25) : x); persist(); draw(); };
+        document.getElementById('pMirror').onclick = () => { pushUndo(); state.entities = state.entities.map(x => x.id === sel.id ? mirrorEntityH(x) : x); persist(); draw(); };
+        document.getElementById('pOffset').onclick = () => { pushUndo(); const c = offsetEntity(sel, state.offsetDist); state.entities.push(c); state.selectedId = c.id; persist(); renderProps(); draw(); };
+        document.getElementById('pCopy').onclick = () => { pushUndo(); const c = translateEntity(sel, 1, 1); c.id = uid(); state.entities.push(c); state.selectedId = c.id; persist(); renderProps(); draw(); };
+        document.getElementById('pDel').onclick = () => { pushUndo(); state.entities = state.entities.filter(x => x.id !== sel.id); state.selectedId = null; persist(); renderProps(); draw(); };
+      }
+      propsBody.querySelectorAll('[data-layer]').forEach(el => {
+        el.onclick = ev => {
+          if (ev.target.hasAttribute('data-vis')) return;
+          state.activeLayer = el.getAttribute('data-layer');
+          persist(); renderProps(); draw();
+        };
+      });
+      propsBody.querySelectorAll('[data-vis]').forEach(btn => {
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          const n = btn.getAttribute('data-vis');
+          const l = state.layers.find(x => x.name === n);
+          if (l) l.visible = l.visible === false;
+          persist(); renderProps(); draw();
+        };
+      });
+    }
+
+    // Autocomplete
+    function updateAc() {
+      const q = cmdInput.value.trim().toUpperCase().split(/\s+/)[0] || '';
+      if (!q) { cmdAc.classList.remove('open'); return; }
+      const matches = CAD_COMMANDS.filter(c => c.cmd.startsWith(q) || c.alias.startsWith(q));
+      if (!matches.length) { cmdAc.classList.remove('open'); return; }
+      state.acIndex = 0;
+      cmdAc.innerHTML = matches.map((m, idx) => `
+        <div class="ac-item ${idx === 0 ? 'sel' : ''}" data-cmd="${m.alias}">
+          <div><span class="ac-cmd">${m.cmd} (${m.alias})</span> <span style="color:#cbd5e1;margin-right:6px">${m.label}</span></div>
+          <span class="ac-syn">${m.syn}</span>
+        </div>`).join('');
+      cmdAc.classList.add('open');
+      cmdAc.querySelectorAll('.ac-item').forEach(item => {
+        item.onclick = () => {
+          const val = item.getAttribute('data-cmd');
+          cmdInput.value = val + ' ';
+          cmdAc.classList.remove('open');
+          cmdInput.focus();
+        };
+      });
+    }
+
+    cmdInput.addEventListener('input', updateAc);
+    cmdInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        cmdAc.classList.remove('open');
+        const v = cmdInput.value;
+        cmdInput.value = '';
+        if (v.trim()) runCommand(v);
+        else finishMultiPoint();
+      } else if (e.key === 'Escape') {
+        cmdAc.classList.remove('open');
+        state.draftPts = [];
+        setTool('select');
+      }
+    });
+    document.getElementById('btnRunCmd').onclick = () => {
+      cmdAc.classList.remove('open');
+      const v = cmdInput.value;
+      cmdInput.value = '';
+      runCommand(v);
+    };
+
+    // Canvas Events (Mouse + Touch Pinch)
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+    canvas.addEventListener('mousedown', e => {
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      if (e.button === 1 || e.button === 2 || state.tool === 'pan') {
+        state.isPanning = true;
+        state.panStart = { x: e.clientX, y: e.clientY, cx: state.view.cx, cy: state.view.cy };
+        return;
+      }
+      handleCanvasClick(screenToWorld(sx, sy));
+    });
+    canvas.addEventListener('dblclick', finishMultiPoint);
+    window.addEventListener('mousemove', e => {
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      if (state.isPanning && state.panStart) {
+        state.view.cx = state.panStart.cx - (e.clientX - state.panStart.x) / state.view.scale;
+        state.view.cy = state.panStart.cy + (e.clientY - state.panStart.y) / state.view.scale;
+        scheduleDraw(); return;
+      }
+      const raw = screenToWorld(sx, sy);
+      const anchor = state.draftPts.length ? state.draftPts[state.draftPts.length - 1] : null;
+      state.pointerWorld = applyConstraints(raw, anchor);
+      document.getElementById('stCoords').textContent = `${state.pointerWorld.x.toFixed(2)}, ${state.pointerWorld.y.toFixed(2)}, 0.00`;
+      scheduleDraw();
+    });
+    window.addEventListener('mouseup', () => { state.isPanning = false; state.panStart = null; });
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const before = screenToWorld(sx, sy);
+      const factor = e.deltaY < 0 ? 1.14 : 0.88;
+      state.view.scale = Math.max(2, Math.min(500, state.view.scale * factor));
+      const after = screenToWorld(sx, sy);
+      state.view.cx += before.x - after.x;
+      state.view.cy += before.y - after.y;
+      scheduleDraw();
+    }, { passive: false });
+
+    canvas.addEventListener('touchstart', e => {
+      if (e.touches.length === 2) {
+        state.pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        state.isPanning = false;
+      } else if (e.touches.length === 1 && state.tool === 'pan') {
+        state.isPanning = true;
+        state.panStart = { x: e.touches[0].clientX, y: e.touches[0].clientY, cx: state.view.cx, cy: state.view.cy };
+      }
+    }, { passive: true });
+    canvas.addEventListener('touchmove', e => {
+      if (e.touches.length === 2 && state.pinchDist) {
+        e.preventDefault();
+        const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        state.view.scale = Math.max(2, Math.min(500, state.view.scale * (d / state.pinchDist)));
+        state.pinchDist = d; scheduleDraw();
+      } else if (e.touches.length === 1 && state.isPanning && state.panStart) {
+        e.preventDefault();
+        state.view.cx = state.panStart.cx - (e.touches[0].clientX - state.panStart.x) / state.view.scale;
+        state.view.cy = state.panStart.cy + (e.touches[0].clientY - state.panStart.y) / state.view.scale;
+        scheduleDraw();
+      }
+    }, { passive: false });
+    canvas.addEventListener('touchend', () => { state.pinchDist = null; state.isPanning = false; });
+
+    // Global Function Keys & Shortcuts
+    window.addEventListener('keydown', e => {
+      if (e.key === 'F3') { e.preventDefault(); toggleFlag('osnap', 'tgOsnap'); }
+      else if (e.key === 'F7') { e.preventDefault(); toggleFlag('showGrid', 'tgGrid'); }
+      else if (e.key === 'F8') { e.preventDefault(); toggleFlag('ortho', 'tgOrtho'); }
+      else if (e.key === 'F9') { e.preventDefault(); toggleFlag('snapGrid', 'tgSnap'); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+      else if (e.key === 'Delete' && state.selectedId && document.activeElement !== cmdInput) {
+        pushUndo(); state.entities = state.entities.filter(x => x.id !== state.selectedId); state.selectedId = null; persist(); renderProps(); draw();
+      } else if (e.key === 'Escape' && document.activeElement !== cmdInput) {
+        state.draftPts = []; setTool('select');
+      }
+    });
+
+    // Wire Chrome Buttons
+    document.querySelectorAll('.rtab').forEach(t => {
+      t.onclick = () => {
+        document.querySelectorAll('.rtab').forEach(x => x.classList.remove('active'));
+        t.classList.add('active');
+        state.activeTab = t.getAttribute('data-tab');
+        renderRibbon();
+      };
+    });
+    document.getElementById('btnNew').onclick = newDrawing;
+    document.getElementById('btnSaveDxf').onclick = exportDxf;
+    document.getElementById('btnUndo').onclick = undo;
+    document.getElementById('btnRedo').onclick = redo;
+    document.getElementById('btnZoomExt').onclick = zoomExtents;
+    document.getElementById('btnPropsToggle').onclick = () => propsPanel.classList.toggle('hidden');
+    document.getElementById('btnCloseProps').onclick = () => propsPanel.classList.add('hidden');
+    document.getElementById('tgGrid').onclick = () => toggleFlag('showGrid', 'tgGrid');
+    document.getElementById('tgSnap').onclick = () => toggleFlag('snapGrid', 'tgSnap');
+    document.getElementById('tgOrtho').onclick = () => toggleFlag('ortho', 'tgOrtho');
+    document.getElementById('tgOsnap').onclick = () => toggleFlag('osnap', 'tgOsnap');
+    document.getElementById('btnOpen').onclick = () => document.getElementById('filePicker').click();
+    document.getElementById('btnPdfClose').onclick = () => {
+      document.getElementById('pdfOverlay').style.display = 'none';
+      document.getElementById('pdfBar').style.display = 'none';
+    };
+    fileNameEl.onchange = persist;
+    document.getElementById('filePicker').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      if (f.name.toLowerCase().endsWith('.pdf')) {
+        const url = URL.createObjectURL(f);
+        const iframe = document.getElementById('pdfOverlay');
+        iframe.src = url; iframe.style.display = 'block';
+        document.getElementById('pdfBar').style.display = 'flex';
+        showToast('تم عرض ملف PDF كخلفية مرجعية.');
+      } else {
+        const text = await f.text();
+        const parsed = parseDxfText(text);
+        if (!parsed.length) { showToast('لم يتم العثور على عناصر DXF صالحة.'); return; }
+        pushUndo(); state.entities = parsed; fileNameEl.value = f.name;
+        persist(); zoomExtents(); renderProps(); showToast(`تم فتح ${f.name} (${parsed.length} عنصر).`);
+        logCmd(`OPEN ${f.name} (${parsed.length} entities)`, 'ok');
+      }
+      e.target.value = '';
+    };
+
+    window.addEventListener('resize', resizeCanvas);
+
+    // Boot
+    if (!loadPersisted()) state.entities = JSON.parse(JSON.stringify(SAMPLE_ENTITIES));
+    if (window.innerWidth < 780) propsPanel.classList.add('hidden');
+    renderRibbon();
+    renderProps();
+    updateUndoBtns();
+    resizeCanvas();
+    zoomExtents();
+    logCmd('AutoCAD Studio جاهز — المطور / علاء. اكتب HELP لعرض الأوامر.', 'ok');
+  })();
+  </script>
+</body>
+</html>
