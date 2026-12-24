@@ -1,5 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
 
+export const config = {
+  path: '/api/ai/chat',
+};
+
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
   'Cache-Control': 'no-store',
@@ -9,10 +13,19 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
 }
 
+function getCleanApiKey(): string | null {
+  const key = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+  if (!key || key === 'MY_GEMINI_API_KEY' || key.startsWith('YOUR_')) return null;
+  return key;
+}
+
 function getErrorStatus(err: unknown): number {
+  const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
+  if (typeof status === 'number' && status >= 400 && status < 600) return status;
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.includes('GEMINI_API_KEY')) return 503;
   if (msg.includes('API_KEY_INVALID') || msg.includes('400')) return 400;
+  if (msg.includes('401')) return 401;
   if (msg.includes('PERMISSION_DENIED') || msg.includes('403')) return 403;
   if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) return 429;
   if (msg.includes('NOT_FOUND') || msg.includes('404')) return 404;
@@ -21,14 +34,28 @@ function getErrorStatus(err: unknown): number {
 
 function formatArabicError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes('GEMINI_API_KEY')) {
-    return 'مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مُضاف بعد في إعدادات الموقع. أضفه في Netlify > Site configuration > Environment variables ثم أعد النشر.';
+  const body = (err as { body?: string })?.body || '';
+  const combined = `${msg} ${typeof body === 'string' ? body : ''}`;
+
+  if (combined.includes('GEMINI_API_KEY')) {
+    return 'مفتاح الذكاء الاصطناعي (GEMINI_API_KEY) غير مُضاف بعد في Netlify. أضفه في Environment variables ثم اضغط Redeploy.';
   }
-  if (msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')) {
-    return 'مفتاح الذكاء الاصطناعي غير صالح أو لا يملك الصلاحية. يرجى مراجعة GEMINI_API_KEY في إعدادات الاستضافة.';
+  if (combined.toLowerCase().includes('location is not supported')) {
+    return 'خدمة Gemini غير متاحة في منطقة الخادم الحالية. جرّب تغيير منطقة النشر أو التحقق من إعدادات حساب Google AI Studio.';
   }
-  if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
-    return 'تم تجاوز حد الطلبات المؤقت. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.';
+  if (
+    combined.includes('PERMISSION_DENIED') ||
+    combined.includes('API_KEY_INVALID') ||
+    combined.includes('403') ||
+    combined.includes('401')
+  ) {
+    return 'تم رفض مفتاح الذكاء الاصطناعي (403) من Google. تأكد من نسخ مفتاح GEMINI_API_KEY صحيح وفعّال من aistudio.google.com/apikey (بدون مسافات أو قيود) ثم أعد النشر على Netlify.';
+  }
+  if (combined.includes('RESOURCE_EXHAUSTED') || combined.includes('429')) {
+    return 'تم تجاوز حد الطلبات المؤقت (429). يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.';
+  }
+  if (combined.includes('NOT_FOUND') || combined.includes('404')) {
+    return 'النموذج المطلوب غير متاح بهذا المفتاح حالياً (404).';
   }
   return `تعذر إكمال الطلب: ${msg}`;
 }
@@ -56,7 +83,7 @@ export default async function handler(req: Request): Promise<Response> {
     return jsonResponse({ error: 'الرسالة طويلة جداً، يرجى اختصارها.' }, 400);
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = getCleanApiKey();
   if (!apiKey) {
     return jsonResponse({ error: formatArabicError(new Error('GEMINI_API_KEY missing')) }, 503);
   }

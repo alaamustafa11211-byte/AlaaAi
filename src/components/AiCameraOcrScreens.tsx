@@ -41,6 +41,43 @@ function compressImageDataUrl(dataUrl: string, maxDim = 1600, quality = 0.82): P
   });
 }
 
+async function postAiRequest(
+  primaryUrl: string,
+  netlifyFallbackUrl: string,
+  body: Record<string, unknown>
+): Promise<{ res: Response; data: { text?: string; error?: string } }> {
+  const send = (url: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  let res = await send(primaryUrl);
+  let ct = res.headers.get('content-type') || '';
+
+  if (!ct.includes('application/json') && (res.status === 404 || res.status === 405 || res.ok)) {
+    try {
+      const retry = await send(netlifyFallbackUrl);
+      const retryCt = retry.headers.get('content-type') || '';
+      if (retryCt.includes('application/json')) {
+        res = retry;
+        ct = retryCt;
+      }
+    } catch {
+      /* keep original response error handling */
+    }
+  }
+
+  if (!ct.includes('application/json')) {
+    throw new Error(
+      'تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً. تأكد من اتصالك بالإنترنت وأن التحديث الأخير مرفوع على Netlify.'
+    );
+  }
+  const data = (await res.json()) as { text?: string; error?: string };
+  return { res, data };
+}
+
 export function CameraOcrScreen({
   mode,
   onBack,
@@ -149,21 +186,12 @@ export function CameraOcrScreen({
     setError('');
     setResult('');
     try {
-      const res = await fetch('/api/ai/vision', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: imageData,
-          mimeType,
-          prompt,
-          mode,
-        }),
+      const { res, data } = await postAiRequest('/api/ai/vision', '/.netlify/functions/ai-vision', {
+        imageBase64: imageData,
+        mimeType,
+        prompt,
+        mode,
       });
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        throw new Error('تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً. تأكد من اتصالك بالإنترنت وأن مفتاح GEMINI_API_KEY مفعّل في إعدادات الاستضافة.');
-      }
-      const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || 'فشل تحليل الصورة.');
       }
@@ -396,19 +424,10 @@ export function AiAssistantScreen({
     setMessages(nextMessages);
     setLoading(true);
     try {
-      const res = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: q,
-          history: messages,
-        }),
+      const { res, data } = await postAiRequest('/api/ai/chat', '/.netlify/functions/ai-chat', {
+        message: q,
+        history: messages,
       });
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        throw new Error('تعذر الاتصال بخدمة الذكاء الاصطناعي حالياً. تأكد من اتصالك بالإنترنت وأن مفتاح GEMINI_API_KEY مفعّل في إعدادات الاستضافة.');
-      }
-      const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'تعذر الحصول على رد.');
       setMessages((prev) => [...prev, { role: 'model', text: data.text || '' }]);
     } catch (err) {

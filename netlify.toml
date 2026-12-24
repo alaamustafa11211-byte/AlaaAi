@@ -10,16 +10,19 @@
   from = "/api/ai/chat"
   to = "/.netlify/functions/ai-chat"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/ai/vision"
   to = "/.netlify/functions/ai-vision"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/health"
   to = "/.netlify/functions/health"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/*"
