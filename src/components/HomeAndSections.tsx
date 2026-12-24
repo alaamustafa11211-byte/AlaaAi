@@ -20,7 +20,6 @@ import {
   Star,
   Share2,
   Mail,
-  Download,
   Sparkles,
   BookOpen,
 } from 'lucide-react';
@@ -163,24 +162,15 @@ export function HomeDashboard({
       </section>
 
       {/* Fixed Developer Bar — matching mockup footer */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      <section>
         <button
           type="button"
           onClick={() => onNavigate('about')}
-          className="gold-btn min-h-[48px] rounded-xl px-5 flex items-center justify-between text-sm sm:text-base font-extrabold cursor-pointer sm:col-span-2"
+          className="gold-btn w-full min-h-[48px] rounded-xl px-5 flex items-center justify-between text-sm sm:text-base font-extrabold cursor-pointer"
         >
           <span>المطور / علاء</span>
           <Code2 className="w-5 h-5" />
         </button>
-        <a
-          href="/alaa-ai-single-file.html"
-          download="alaa-ai-arabic-genius.html"
-          onClick={() => onToast('بدأ تحميل ملف HTML المستقل الكامل.', 'success')}
-          className="gold-outline-btn min-h-[48px] rounded-xl px-4 flex items-center justify-center gap-2 text-xs sm:text-sm font-display font-semibold cursor-pointer whitespace-nowrap"
-        >
-          <Download className="w-4 h-4" />
-          <span>تحميل التطبيق HTML</span>
-        </a>
       </section>
     </div>
   );
@@ -401,16 +391,6 @@ export function AboutScreen({
             <span className="text-xs text-[#bfb191]">عرض القائمة</span>
           </button>
         </div>
-
-        <a
-          href="/alaa-ai-single-file.html"
-          download="alaa-ai-arabic-genius.html"
-          onClick={() => onToast('جاري تحميل نسخة الملف الواحد HTML.', 'success')}
-          className="gold-btn mt-5 w-full min-h-[48px] rounded-xl px-5 flex items-center justify-center gap-2 text-sm"
-        >
-          <Download className="w-4 h-4" />
-          <span>تحميل التطبيق كملف HTML واحد</span>
-        </a>
 
         <p className="text-xs text-[#96896d] mt-6">
           جميع الحقوق محفوظة © 2026 العبقري العربي - علاء AI

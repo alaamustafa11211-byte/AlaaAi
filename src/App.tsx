@@ -12,7 +12,6 @@ import {
   Compass,
   FolderOpen,
   Settings,
-  Download,
   ScanText,
   Sparkles,
   Info,
@@ -288,15 +287,6 @@ export default function App() {
             <ImageIcon className="w-3.5 h-3.5" />
             <span>شاشة البداية</span>
           </button>
-          <a
-            href="/alaa-ai-single-file.html"
-            download="alaa-ai-arabic-genius.html"
-            onClick={() => showToast('بدأ تحميل ملف HTML الواحد.', 'success')}
-            className="gold-btn w-full min-h-[40px] rounded-xl text-xs flex items-center justify-center gap-1.5"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>تحميل ملف HTML واحد</span>
-          </a>
         </div>
       </aside>
 
@@ -568,15 +558,6 @@ export default function App() {
             </div>
             <div className="p-3 border-t border-[#e2b859]/20 space-y-2">
               <PWAInstallButton variant="button" onToast={showToast} />
-              <a
-                href="/alaa-ai-single-file.html"
-                download="alaa-ai-arabic-genius.html"
-                onClick={() => showToast('بدأ تحميل ملف HTML المستقل.', 'success')}
-                className="gold-btn w-full min-h-[44px] rounded-xl text-xs flex items-center justify-center gap-2"
-              >
-                <Download className="w-4 h-4" />
-                <span>تحميل ملف HTML واحد</span>
-              </a>
             </div>
           </aside>
         </div>

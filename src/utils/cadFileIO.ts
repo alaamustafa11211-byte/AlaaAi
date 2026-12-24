@@ -2,6 +2,13 @@ import { jsPDF } from 'jspdf';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import { DxfEntity, nextCadId } from './dxfParser';
+import {
+  cadPointToSvg,
+  computePointRadiusPx,
+  DEFAULT_POINT_STYLE,
+  drawCadPointOnCanvas,
+  PointStyleConfig,
+} from './cadPointStyle';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -552,7 +559,8 @@ export function exportEntitiesToSvg(
   hiddenLayers: Set<string>,
   layerColors: Record<string, string>,
   underlay: UnderlaySheet | null,
-  darkBg = false
+  darkBg = false,
+  pointStyle: PointStyleConfig = DEFAULT_POINT_STYLE
 ): string {
   const b = computeFullBounds(entities, hiddenLayers, underlay);
   const wWorld = Math.max(1, b.maxX - b.minX);
@@ -610,8 +618,9 @@ export function exportEntitiesToSvg(
     } else if (e.type === 'POINT') {
       const px = parseFloat(sx(e.x));
       const py = parseFloat(sy(e.y));
-      parts.push(`<line x1="${px - 4}" y1="${py}" x2="${px + 4}" y2="${py}" stroke="${color}" stroke-width="1.2"/>`);
-      parts.push(`<line x1="${px}" y1="${py - 4}" x2="${px}" y2="${py + 4}" stroke="${color}" stroke-width="1.2"/>`);
+      const rPx = computePointRadiusPx(pointStyle, svgH, scale);
+      const ptSvg = cadPointToSvg(px, py, rPx, pointStyle.pdmode, color);
+      if (ptSvg) parts.push(ptSvg);
     } else if (e.type === 'TEXT') {
       const fs = Math.max(9, Math.min(34, e.h * scale * 0.92));
       parts.push(`<text x="${sx(e.x)}" y="${sy(e.y)}" fill="${color}" font-family="Cairo, IBM Plex Mono, sans-serif" font-size="${fs.toFixed(1)}" font-weight="600">${escapeXml(e.text)}</text>`);
@@ -627,10 +636,11 @@ export async function renderDrawingToCanvas(
   hiddenLayers: Set<string>,
   layerColors: Record<string, string>,
   underlay: UnderlaySheet | null,
-  opts: { darkBg?: boolean; maxWidth?: number; title?: string } = {}
+  opts: { darkBg?: boolean; maxWidth?: number; title?: string; pointStyle?: PointStyleConfig } = {}
 ): Promise<HTMLCanvasElement> {
   const darkBg = opts.darkBg ?? true;
   const maxW = opts.maxWidth ?? 2000;
+  const pointStyle = opts.pointStyle ?? DEFAULT_POINT_STYLE;
   const b = computeFullBounds(entities, hiddenLayers, underlay);
   const wWorld = Math.max(1, b.maxX - b.minX);
   const hWorld = Math.max(1, b.maxY - b.minY);
@@ -707,14 +717,8 @@ export async function renderDrawingToCanvas(
       if (e.closed) ctx.closePath();
       ctx.stroke();
     } else if (e.type === 'POINT') {
-      const px = tx(e.x);
-      const py = ty(e.y);
-      ctx.beginPath();
-      ctx.moveTo(px - 6, py);
-      ctx.lineTo(px + 6, py);
-      ctx.moveTo(px, py - 6);
-      ctx.lineTo(px, py + 6);
-      ctx.stroke();
+      const rPx = computePointRadiusPx(pointStyle, ch, sPx);
+      drawCadPointOnCanvas(ctx, tx(e.x), ty(e.y), rPx, pointStyle.pdmode);
     } else if (e.type === 'TEXT') {
       const fs = Math.max(12, Math.min(48, e.h * sPx * 0.92));
       ctx.font = `600 ${fs}px "Cairo", "IBM Plex Mono", sans-serif`;
@@ -744,12 +748,13 @@ export async function renderDrawingToBlob(
   layerColors: Record<string, string>,
   underlay: UnderlaySheet | null,
   mime: 'image/png' | 'image/jpeg' | 'image/webp',
-  opts: { darkBg?: boolean; title?: string } = {}
+  opts: { darkBg?: boolean; title?: string; pointStyle?: PointStyleConfig } = {}
 ): Promise<Blob> {
   const canvas = await renderDrawingToCanvas(entities, hiddenLayers, layerColors, underlay, {
     darkBg: opts.darkBg ?? (mime === 'image/png'),
     maxWidth: 2200,
     title: opts.title,
+    pointStyle: opts.pointStyle,
   });
   return await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
@@ -766,12 +771,14 @@ export async function exportDrawingToPdfBlob(
   layerColors: Record<string, string>,
   underlay: UnderlaySheet | null,
   fileName: string,
-  darkBg = false
+  darkBg = false,
+  pointStyle: PointStyleConfig = DEFAULT_POINT_STYLE
 ): Promise<Blob> {
   const canvas = await renderDrawingToCanvas(entities, hiddenLayers, layerColors, underlay, {
     darkBg,
     maxWidth: 2400,
     title: fileName,
+    pointStyle,
   });
   const isLandscape = canvas.width >= canvas.height;
   const doc = new jsPDF({

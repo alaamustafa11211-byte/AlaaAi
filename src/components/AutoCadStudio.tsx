@@ -128,6 +128,14 @@ import {
   shareBlobOnPhone,
   UnderlaySheet,
 } from '../utils/cadFileIO';
+import { parseDwgBuffer } from '../utils/dwgReader';
+import {
+  computePointRadiusPx,
+  DEFAULT_POINT_STYLE,
+  drawCadPointOnCanvas,
+  PointStyleConfig,
+  PTYPE_OPTIONS,
+} from '../utils/cadPointStyle';
 import { AutoCadEmblem, PortraitAvatar } from './UiPrimitives';
 
 type CadTool =
@@ -209,6 +217,9 @@ const CAD_COMMANDS: CadCmdDef[] = [
   { cmd: 'DONUT', alias: 'DO', label: 'حلقة مفرغة (Donut)', syntax: 'DO [rIn rOut]' },
   { cmd: 'REVCLOUD', alias: 'REVCLOUD', label: 'سحابة مراجعة هندسية', syntax: 'REVCLOUD (ركنين)' },
   { cmd: 'POINT', alias: 'PO', label: 'إضافة نقطة', syntax: 'PO x,y' },
+  { cmd: 'PTYPE', alias: 'DDPTYPE', label: 'شكل وحجم النقاط (Point Style)', syntax: 'PTYPE | PDMODE n | PDSIZE s' },
+  { cmd: 'PDMODE', alias: 'PDMODE', label: 'تغيير رمز النقطة (0-99)', syntax: 'PDMODE 35' },
+  { cmd: 'PDSIZE', alias: 'PDSIZE', label: 'تغيير حجم النقطة (% أو m)', syntax: 'PDSIZE 3' },
   { cmd: 'DIVIDE', alias: 'DIV', label: 'تقسيم عنصر لأجزاء متساوية', syntax: 'DIV [count]' },
   { cmd: 'MEASURE', alias: 'ME', label: 'توزيع نقاط بمسافة ثابتة', syntax: 'ME [step]' },
   { cmd: 'TEXT', alias: 'T', label: 'إضافة نص', syntax: 'T x,y النص' },
@@ -268,6 +279,9 @@ const CAD_COMMANDS: CadCmdDef[] = [
   { cmd: 'XYZ', alias: 'XYZ', label: 'تصدير إحداثيات النقاط CSV', syntax: 'XYZ' },
   { cmd: 'NEW', alias: 'NEW', label: 'فتح لوحة رسم جديدة', syntax: 'NEW' },
   { cmd: 'SAVE', alias: 'SAVE', label: 'حفظ ملف DXF للهاتف', syntax: 'SAVE' },
+  { cmd: 'REGEN', alias: 'RE', label: 'إعادة توليد ورسم اللوحة', syntax: 'RE' },
+  { cmd: 'OPEN', alias: 'OPEN', label: 'فتح ملف DWG / DXF / PDF', syntax: 'OPEN' },
+  { cmd: 'EXPORT', alias: 'PLOT', label: 'حفظ ومشاركة بجميع الصيغ', syntax: 'EXPORT | PDF | SVG | PNG' },
   { cmd: 'PNG', alias: 'PNG', label: 'تصدير صورة المخطط PNG', syntax: 'PNG' },
   { cmd: 'HELP', alias: 'HELP', label: 'عرض جميع الأوامر', syntax: 'HELP' },
 ];
@@ -515,6 +529,8 @@ export function AutoCadStudioScreen({
   const [dwgInfo, setDwgInfo] = useState<{ name: string; size: number; header: string } | null>(null);
   const [underlay, setUnderlay] = useState<UnderlaySheet | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [pointStyle, setPointStyle] = useState<PointStyleConfig>(DEFAULT_POINT_STYLE);
+  const [showPtypeModal, setShowPtypeModal] = useState(false);
   const [exportDarkBg, setExportDarkBg] = useState(false);
   const [exportBusy, setExportBusy] = useState<string | null>(null);
   const [importBusy, setImportBusy] = useState(false);
@@ -643,6 +659,7 @@ export function AutoCadStudioScreen({
     alignPts,
     alignScale,
     underlay,
+    pointStyle,
   });
   stateRef.current = {
     entities,
@@ -671,6 +688,7 @@ export function AutoCadStudioScreen({
     alignPts,
     alignScale,
     underlay,
+    pointStyle,
   };
 
   const updateCoordsDom = (wp: { x: number; y: number }) => {
@@ -1041,9 +1059,8 @@ export function AutoCadStudioScreen({
         if (e.closed) ctx.closePath();
         ctx.stroke();
       } else if (e.type === 'POINT') {
-        const px = tx(e.x);
-        const py = ty(e.y);
-        ctx.beginPath(); ctx.moveTo(px - 5, py); ctx.lineTo(px + 5, py); ctx.moveTo(px, py - 5); ctx.lineTo(px, py + 5); ctx.stroke();
+        const rPx = computePointRadiusPx(st.pointStyle, h, v.scale);
+        drawCadPointOnCanvas(ctx, tx(e.x), ty(e.y), rPx, st.pointStyle.pdmode);
       } else if (e.type === 'TEXT') {
         ctx.font = `600 ${Math.max(9, Math.min(28, e.h * v.scale * 0.92))}px "IBM Plex Mono", "Cairo", sans-serif`;
         ctx.fillText(e.text, tx(e.x), ty(e.y));
@@ -1564,7 +1581,7 @@ export function AutoCadStudioScreen({
   // Redraw whenever structural React state changes
   useEffect(() => {
     scheduleDraw();
-  }, [entities, hiddenLayers, layerColors, showGrid, draftStart, polyDraft, tool, pdfUrl, dwgInfo, selectedIds, polySides, mouseMode, showLineweight, workspaceMode, filletFirstId, underlay]);
+  }, [entities, hiddenLayers, layerColors, showGrid, draftStart, polyDraft, tool, pdfUrl, dwgInfo, selectedIds, polySides, mouseMode, showLineweight, workspaceMode, filletFirstId, underlay, pointStyle]);
 
   const performClickAt = (sx: number, sy: number, pointerType: string, pointerId: number, clientX: number, clientY: number, button = 0, shiftKey = false) => {
     const canvas = canvasRef.current;
@@ -2477,11 +2494,36 @@ export function AutoCadStudioScreen({
       const p = parsePt(parts[1]);
       if (p) commitEntities([...entities, { id: nextCadId('pt'), type: 'POINT', layer: activeLayer, x: p.x, y: p.y }]);
       else setTool('point');
+    } else if (cmd === 'PTYPE' || cmd === 'DDPTYPE' || cmd === 'PT' || cmd === 'PTAYBE' || cmd === 'PTYP') {
+      setShowPtypeModal(true);
+      pushLog(`PTYPE: Current PDMODE=${pointStyle.pdmode}, PDSIZE=${pointStyle.pdsize}${pointStyle.relative ? '%' : 'm'}.`);
+    } else if (cmd === 'PDMODE') {
+      const m = parseInt(parts[1] ?? '', 10);
+      if (Number.isFinite(m) && PTYPE_OPTIONS.some((o) => o.pdmode === m)) {
+        setPointStyle((prev) => ({ ...prev, pdmode: m }));
+        pushLog(`PDMODE set to ${m}.`);
+        onToast(`تم تغيير شكل النقاط (PDMODE=${m}).`, 'success');
+      } else {
+        setShowPtypeModal(true);
+        pushLog('PDMODE valid values: 0,1,2,3,4,32,34,35,64,66,67,96,98,99');
+      }
+    } else if (cmd === 'PDSIZE') {
+      const s = parseFloat(parts[1] ?? '');
+      if (Number.isFinite(s) && s !== 0) {
+        const rel = s < 0 ? true : pointStyle.relative;
+        const val = Math.max(0.1, Math.min(50, Math.abs(s)));
+        setPointStyle((prev) => ({ ...prev, pdsize: val, relative: s < 0 ? true : rel }));
+        pushLog(`PDSIZE set to ${val}${s < 0 ? '%' : rel ? '%' : 'm'}.`);
+        onToast(`تم تغيير حجم النقاط (PDSIZE=${val}).`, 'success');
+      } else {
+        setShowPtypeModal(true);
+        pushLog(`PDSIZE current: ${pointStyle.pdsize}`);
+      }
     } else if (cmd === 'TEXT' || cmd === 'T') {
       const p = parsePt(parts[1]);
       if (p && parts[2]) commitEntities([...entities, { id: nextCadId('tx'), type: 'TEXT', layer: activeLayer, x: p.x, y: p.y, h: parseFloat(textHeight) || 0.55, text: parts.slice(2).join(' ') }]);
       else setTool('text');
-    } else if (cmd === 'DIM' || cmd === 'DIMLINEAR' || cmd === 'DIMALIGNED' || cmd === 'DAL' || cmd === 'ALIGNED') {
+    } else if (cmd === 'DIM' || cmd === 'DIMALIGNED' || cmd === 'DAL' || cmd === 'ALIGNED') {
       lastCmdRef.current = 'DAL';
       setTool('dim');
       pushLog('DIMALIGNED (DAL): Specify first point, then second point.');
@@ -2635,12 +2677,22 @@ export function AutoCadStudioScreen({
     } else if (cmd === 'ZOOM' || cmd === 'Z' || cmd === 'ZE') { fitView(); }
     else if (cmd === 'UNDO' || cmd === 'U') { undo(); }
     else if (cmd === 'REDO') { redo(); }
-    else if (cmd === 'GRID') { setShowGrid((v) => !v); }
-    else if (cmd === 'ORTHO') { setOrthoEnabled((v) => !v); }
-    else if (cmd === 'POLAR') { setPolarEnabled((v) => !v); }
-    else if (cmd === 'SNAP') { setSnapEnabled((v) => !v); }
-    else if (cmd === 'OSNAP') { setOsnapEnabled((v) => !v); }
-    else if (cmd === 'LW') { setShowLineweight((v) => !v); }
+    else if (cmd === 'GRID' || cmd === 'F7') { setShowGrid((v) => !v); pushLog(`GRID: ${!showGrid ? 'ON' : 'OFF'}`); }
+    else if (cmd === 'ORTHO' || cmd === 'F8') { setOrthoEnabled((v) => !v); pushLog(`ORTHO: ${!orthoEnabled ? 'ON' : 'OFF'}`); }
+    else if (cmd === 'POLAR' || cmd === 'F10') { setPolarEnabled((v) => !v); pushLog(`POLAR: ${!polarEnabled ? 'ON' : 'OFF'}`); }
+    else if (cmd === 'SNAP' || cmd === 'F9') { setSnapEnabled((v) => !v); pushLog(`SNAP: ${!snapEnabled ? 'ON' : 'OFF'}`); }
+    else if (cmd === 'OSNAP' || cmd === 'F3') { setOsnapEnabled((v) => !v); pushLog(`OSNAP: ${!osnapEnabled ? 'ON' : 'OFF'}`); }
+    else if (cmd === 'LW' || cmd === 'LWT') { setShowLineweight((v) => !v); }
+    else if (cmd === 'REGEN' || cmd === 'RE') { scheduleDraw(); pushLog('REGEN: Regenerating model.'); }
+    else if (cmd === 'PAN' || cmd === 'P') { setTool('pan'); }
+    else if (cmd === 'SELECT' || cmd === 'SEL') { setTool('select'); }
+    else if (cmd === 'WINSELECT' || cmd === 'W') { setTool('winselect'); }
+    else if (cmd === 'OPEN') { setOpenAsOverlay(false); fileInputRef.current?.click(); }
+    else if (cmd === 'EXPORT' || cmd === 'PLOT' || cmd === 'PRINT') { setShowExportModal(true); }
+    else if (cmd === 'PDF') { void handleExportFormat('pdf', false); }
+    else if (cmd === 'SVG') { void handleExportFormat('svg', false); }
+    else if (cmd === 'DXF') { void handleExportFormat('dxf', false); }
+    else if (cmd === 'JSON') { void handleExportFormat('json', false); }
     else if (cmd === 'LAYOUT') { setWorkspaceMode('layout'); }
     else if (cmd === 'MODEL') { setWorkspaceMode('model'); }
     else if (cmd === 'LAYER' || cmd === 'LA') { setRibbonTab('layers'); }
@@ -2648,7 +2700,7 @@ export function AutoCadStudioScreen({
     else if (cmd === 'SAVE') { saveDxfToPhone(); }
     else if (cmd === 'PNG') { savePngToPhone(); }
     else if (cmd === 'HELP') {
-      pushLog('Commands: L, PL, XL, RAY, SPL, REC, C, A, EL, POL, DO, REVCLOUD, PO, DIV, ME, T, MT, LE, DLI, DAL, DCO, DRA, DDI, DAN, TB, ID, LI, I, H, TR, EX, F, CHA, BR, J, LEN, MA, AR, ARP, X, AL, M, CO, O, S, RO, SC, MI, PE, OV, PU, QS, SS, ISO, UNISO, E, ALL, DI, AA, XYZ, Z, U, REDO, POLAR, LA, LAYOUT, MODEL, SAVE, PNG');
+      pushLog('Commands: L, PL, XL, RAY, SPL, REC, C, A, EL, POL, DO, REVCLOUD, PO, PTYPE/DDPTYPE, PDMODE, PDSIZE, DIV, ME, T, MT, LE, DLI, DAL, DCO, DRA, DDI, DAN, TB, ID, LI, I, H, TR, EX, F, CHA, BR, J, LEN, MA, AR, ARP, X, AL, M, CO, O, S, RO, SC, MI, PE, OV, PU, QS, SS, ISO, UNISO, E, ALL, DI, AA, XYZ, Z, RE, U, REDO, POLAR, LA, LAYOUT, MODEL, OPEN, SAVE, EXPORT, PLOT, PDF, SVG, PNG');
     } else {
       pushLog(`Unknown command "${cmd}". Type HELP or pick from list.`);
     }
@@ -2663,23 +2715,23 @@ export function AutoCadStudioScreen({
       return { blob: new Blob([dxf], { type: 'application/dxf' }), outName: `${base}.dxf` };
     }
     if (fmt === 'svg') {
-      const svg = exportEntitiesToSvg(entities, hiddenLayers, layerColors, underlay, exportDarkBg);
+      const svg = exportEntitiesToSvg(entities, hiddenLayers, layerColors, underlay, exportDarkBg, pointStyle);
       return { blob: new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), outName: `${base}.svg` };
     }
     if (fmt === 'pdf') {
-      const blob = await exportDrawingToPdfBlob(entities, hiddenLayers, layerColors, underlay, fileName, exportDarkBg);
+      const blob = await exportDrawingToPdfBlob(entities, hiddenLayers, layerColors, underlay, fileName, exportDarkBg, pointStyle);
       return { blob, outName: `${base}.pdf` };
     }
     if (fmt === 'png') {
-      const blob = await renderDrawingToBlob(entities, hiddenLayers, layerColors, underlay, 'image/png', { darkBg: exportDarkBg, title: fileName });
+      const blob = await renderDrawingToBlob(entities, hiddenLayers, layerColors, underlay, 'image/png', { darkBg: exportDarkBg, title: fileName, pointStyle });
       return { blob, outName: `${base}.png` };
     }
     if (fmt === 'jpg') {
-      const blob = await renderDrawingToBlob(entities, hiddenLayers, layerColors, underlay, 'image/jpeg', { darkBg: exportDarkBg, title: fileName });
+      const blob = await renderDrawingToBlob(entities, hiddenLayers, layerColors, underlay, 'image/jpeg', { darkBg: exportDarkBg, title: fileName, pointStyle });
       return { blob, outName: `${base}.jpg` };
     }
     if (fmt === 'webp') {
-      const blob = await renderDrawingToBlob(entities, hiddenLayers, layerColors, underlay, 'image/webp', { darkBg: exportDarkBg, title: fileName });
+      const blob = await renderDrawingToBlob(entities, hiddenLayers, layerColors, underlay, 'image/webp', { darkBg: exportDarkBg, title: fileName, pointStyle });
       return { blob, outName: `${base}.webp` };
     }
     if (fmt === 'json') {
@@ -2855,12 +2907,64 @@ export function AutoCadStudioScreen({
         onToast('تم فتح صورة اللوحة داخل الأوتوكاد — ارسم وعدّل عليها واحفظ بأي صيغة!', 'success');
         window.setTimeout(() => fitView(openAsOverlay ? entities : [], sheet), 60);
       } else if (ext === 'DWG') {
-        const header = new TextDecoder().decode(await file.slice(0, 6).arrayBuffer());
-        setPdfUrl(null);
-        setUnderlay(null);
-        setDwgInfo({ name: file.name, size: file.size, header });
-        setFileName(file.name);
-        onToast('تمت قراءة معلومات ملف DWG.', 'info');
+        const buffer = await file.arrayBuffer();
+        const header = new TextDecoder().decode(buffer.slice(0, 6)).replace(/[^\x20-\x7E]/g, '') || 'DWG';
+        onToast('جارٍ قراءة لوحة DWG داخل المتصفح...', 'info');
+        pushLog(`Opening binary DWG: ${file.name} (${header})...`);
+        try {
+          const parsed = await parseDwgBuffer(buffer, file.name);
+          setPdfUrl(null);
+          setDwgInfo(null);
+          if (!openAsOverlay) {
+            setUnderlay(null);
+            pdfBytesRef.current = null;
+            setEntities(parsed.entities);
+            applyLayersFromImport(parsed.layers);
+            setUndoStack([]);
+            setRedoStack([]);
+          } else {
+            commitEntities([...entities, ...parsed.entities]);
+            setLayers((prev) => Array.from(new Set([...prev, ...parsed.layers])));
+          }
+          if (parsed.pdmode !== undefined && PTYPE_OPTIONS.some((o) => o.pdmode === parsed.pdmode)) {
+            setPointStyle((prev) => ({
+              pdmode: parsed.pdmode!,
+              pdsize:
+                parsed.pdsize !== undefined && parsed.pdsize !== 0
+                  ? Math.max(0.1, Math.min(50, Math.abs(parsed.pdsize)))
+                  : prev.pdsize,
+              relative: parsed.pdsize !== undefined && parsed.pdsize !== 0 ? parsed.pdsize < 0 : prev.relative,
+            }));
+          }
+          setSelectedIds([]);
+          setFileName(file.name);
+          const mergedEntities = openAsOverlay ? [...entities, ...parsed.entities] : parsed.entities;
+          pushLog(`Opened DWG ${parsed.version}: ${file.name} (${parsed.entities.length} objects, ${parsed.layers.length} layers)`);
+          parsed.warnings.forEach((w) => pushLog(`DWG note: ${w}`));
+          onToast(`تم فتح لوحة DWG (${parsed.entities.length} عنصر · ${parsed.layers.length} طبقة · ${parsed.version})`, 'success');
+          window.setTimeout(() => fitView(mergedEntities, openAsOverlay ? underlay : null), 80);
+          try {
+            const dxfSnap = exportEntitiesToDxf(parsed.entities, parsed.layers);
+            if (dxfSnap.length <= 200000) {
+              onAddCadFile({
+                id: String(Date.now()),
+                name: `${file.name.replace(/\.dwg$/i, '')}.dxf`,
+                ext: 'DXF',
+                size: new Blob([dxfSnap]).size,
+                addedAt: new Date().toISOString(),
+                content: dxfSnap,
+              });
+            }
+          } catch { /* ignore snapshot limit */ }
+        } catch (dwgErr) {
+          setPdfUrl(null);
+          setUnderlay(null);
+          setDwgInfo({ name: file.name, size: file.size, header });
+          setFileName(file.name);
+          const msg = dwgErr instanceof Error ? dwgErr.message : 'تعذر تحليل ملف DWG';
+          pushLog(`DWG error: ${msg}`);
+          onToast(msg, 'error');
+        }
       } else {
         onToast(`صيغة .${ext} غير مدعومة مباشرة — افتح DXF / PDF / SVG / PNG / JPG / CSV / JSON.`, 'error');
       }
@@ -2996,6 +3100,14 @@ export function AutoCadStudioScreen({
               {ribbonBtn('revcloud', 'Cloud', <Cloud className="w-4 h-4 text-[#fb923c]" />)}
               {ribbonBtn('hatch', 'Hatch', <Grid2x2 className="w-4 h-4 text-[#94a3b8]" />)}
               {ribbonBtn('point', 'Point', <Dot className="w-5 h-5" />)}
+              <button
+                type="button"
+                onClick={() => setShowPtypeModal(true)}
+                className="flex flex-col items-center justify-center min-w-[56px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer bg-[#1f2430] border border-[#e2b859]/40 text-[#fae8b2] hover:bg-[#2a3140]"
+              >
+                <Crosshair className="w-4 h-4 text-[#e2b859]" />
+                <span className="mt-1">PTYPE نقاط</span>
+              </button>
               {ribbonBtn('divide', 'Divide', <Split className="w-4 h-4 text-[#4ade80]" />)}
               {ribbonBtn('measure', 'Measure', <Hash className="w-4 h-4 text-[#4ade80]" />)}
               <div className="w-px h-10 bg-white/10 mx-1 shrink-0" />
@@ -3147,6 +3259,7 @@ export function AutoCadStudioScreen({
               <button type="button" onClick={() => executeCommand('SELECTSIMILAR')} className="h-[50px] px-3 rounded-lg bg-[#1f2430] hover:bg-[#2a3140] text-[10px] font-display flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><Copy className="w-4 h-4 text-[#38bdf8]" />المشابه</button>
               <button type="button" onClick={() => executeCommand('ISOLATE')} className="h-[50px] px-3 rounded-lg bg-[#1f2430] hover:bg-[#2a3140] text-[10px] font-display flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><Eye className="w-4 h-4 text-[#e2b859]" />عزل طبقة</button>
               <button type="button" onClick={() => executeCommand('UNISOLATE')} className="h-[50px] px-3 rounded-lg bg-[#1f2430] hover:bg-[#2a3140] text-[10px] font-display flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><Layers className="w-4 h-4 text-[#4ade80]" />إظهار الكل</button>
+              <button type="button" onClick={() => setShowPtypeModal(true)} className="h-[50px] px-3 rounded-lg bg-[#1f2430] border border-[#e2b859]/40 hover:bg-[#2a3140] text-[10px] text-[#fae8b2] font-display flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><Crosshair className="w-4 h-4 text-[#e2b859]" />PTYPE النقاط</button>
               <button type="button" onClick={() => executeCommand('XYZ')} className="h-[50px] px-3 rounded-lg bg-[#c99738] text-[#140f05] font-bold text-[10px] font-display flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><Download className="w-4 h-4" />تصدير XYZ</button>
             </>
           )}
@@ -4206,6 +4319,159 @@ export function AutoCadStudioScreen({
               >
                 <FolderOpen className="w-4 h-4 text-[#e2b859]" />
                 <span>فتح لوحة أخرى</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. Classic AutoCAD PTYPE / DDPTYPE Point Style Dialog */}
+      {showPtypeModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowPtypeModal(false)}
+          dir="rtl"
+        >
+          <div
+            className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-[#11151d] border border-[#e2b859]/50 shadow-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display font-bold text-lg text-[#fae8b2]">نمط وحجم النقاط (PTYPE)</h2>
+                <p className="text-[11px] font-mono text-[#9aa4b4]" dir="ltr">
+                  PDMODE={pointStyle.pdmode} · PDSIZE={pointStyle.pdsize}{pointStyle.relative ? '%' : 'm'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPtypeModal(false)}
+                className="w-9 h-9 rounded-lg bg-[#1d2330] hover:bg-[#2a3345] flex items-center justify-center text-white cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-5 sm:grid-cols-7 gap-2" dir="ltr">
+              {PTYPE_OPTIONS.map((opt) => {
+                const active = pointStyle.pdmode === opt.pdmode;
+                const stroke = active ? '#fae8b2' : '#d8dee9';
+                const base = opt.pdmode & 0x0f;
+                const hasCircle = (opt.pdmode & 32) !== 0;
+                const hasSquare = (opt.pdmode & 64) !== 0;
+                const r = 11;
+                const arm = r * (hasCircle || hasSquare ? 1.35 : 1);
+                const d = arm * 0.72;
+                return (
+                  <button
+                    key={opt.pdmode}
+                    type="button"
+                    onClick={() => setPointStyle((prev) => ({ ...prev, pdmode: opt.pdmode }))}
+                    title={opt.label}
+                    className={`flex flex-col items-center justify-center p-1.5 rounded-xl border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#d4a64a]/25 border-[#e2b859] text-[#fae8b2]'
+                        : 'bg-[#171c26] border-white/10 text-[#cbd5e1] hover:border-[#e2b859]/45'
+                    }`}
+                  >
+                    <svg width="44" height="44" viewBox="0 0 44 44">
+                      {hasCircle && <circle cx={22} cy={22} r={r} fill="none" stroke={stroke} strokeWidth={1.5} />}
+                      {hasSquare && <rect x={22 - r} y={22 - r} width={r * 2} height={r * 2} fill="none" stroke={stroke} strokeWidth={1.5} />}
+                      {base === 2 && (
+                        <>
+                          <line x1={22 - arm} y1={22} x2={22 + arm} y2={22} stroke={stroke} strokeWidth={1.5} />
+                          <line x1={22} y1={22 - arm} x2={22} y2={22 + arm} stroke={stroke} strokeWidth={1.5} />
+                        </>
+                      )}
+                      {base === 3 && (
+                        <>
+                          <line x1={22 - d} y1={22 - d} x2={22 + d} y2={22 + d} stroke={stroke} strokeWidth={1.5} />
+                          <line x1={22 + d} y1={22 - d} x2={22 - d} y2={22 + d} stroke={stroke} strokeWidth={1.5} />
+                        </>
+                      )}
+                      {base === 4 && <line x1={22} y1={22} x2={22} y2={22 - arm} stroke={stroke} strokeWidth={1.5} />}
+                      {base === 0 && <circle cx={22} cy={22} r={2.8} fill={stroke} />}
+                    </svg>
+                    <span className="text-[9px] font-mono mt-0.5">{opt.pdmode}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2.5 rounded-xl bg-[#171c26] border border-white/10 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <label className="text-xs font-display font-bold text-[#e8d9b5]">
+                  حجم النقطة (Point Size):
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.1"
+                  max="50"
+                  dir="ltr"
+                  value={pointStyle.pdsize}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (Number.isFinite(v) && v > 0) setPointStyle((prev) => ({ ...prev, pdsize: Math.min(50, v) }));
+                  }}
+                  className="w-20 h-8 px-2 rounded-lg bg-[#0e1117] border border-white/15 font-mono text-xs text-[#fae8b2] text-center"
+                />
+              </div>
+              <input
+                type="range"
+                min="0.5"
+                max="15"
+                step="0.5"
+                value={Math.min(15, pointStyle.pdsize)}
+                onChange={(e) => setPointStyle((prev) => ({ ...prev, pdsize: parseFloat(e.target.value) || 3 }))}
+                className="w-full accent-[#e2b859] cursor-pointer"
+              />
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPointStyle((prev) => ({ ...prev, relative: true }))}
+                  className={`h-9 rounded-lg font-display font-bold cursor-pointer border ${
+                    pointStyle.relative
+                      ? 'bg-[#e2b859] text-[#140f05] border-[#e2b859]'
+                      : 'bg-[#0e1117] text-[#9aa4b4] border-white/10'
+                  }`}
+                >
+                  نسبة من الشاشة %
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPointStyle((prev) => ({ ...prev, relative: false }))}
+                  className={`h-9 rounded-lg font-display font-bold cursor-pointer border ${
+                    !pointStyle.relative
+                      ? 'bg-[#e2b859] text-[#140f05] border-[#e2b859]'
+                      : 'bg-[#0e1117] text-[#9aa4b4] border-white/10'
+                  }`}
+                >
+                  وحدات حقيقية (متر)
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPointStyle(DEFAULT_POINT_STYLE)}
+                className="h-10 px-4 rounded-xl bg-[#1f2430] hover:bg-[#2b3242] text-xs font-display font-bold text-[#cbd5e1] cursor-pointer"
+              >
+                افتراضي
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  scheduleDraw();
+                  setShowPtypeModal(false);
+                  pushLog(`PTYPE updated: PDMODE=${pointStyle.pdmode}, PDSIZE=${pointStyle.pdsize}${pointStyle.relative ? '%' : 'm'}`);
+                  onToast(`تم تطبيق شكل النقاط (PDMODE=${pointStyle.pdmode} · PDSIZE=${pointStyle.pdsize})`, 'success');
+                }}
+                className="flex-1 h-10 rounded-xl bg-[#c99738] hover:bg-[#e2b859] text-[#140f05] text-xs font-display font-bold cursor-pointer"
+              >
+                تطبيق وموافق (OK)
               </button>
             </div>
           </div>

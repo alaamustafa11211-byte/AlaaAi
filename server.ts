@@ -217,6 +217,8 @@ async function startServer() {
             res.setHeader('Service-Worker-Allowed', '/');
           } else if (filePath.endsWith('index.html')) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.endsWith('.wasm')) {
+            res.setHeader('Content-Type', 'application/wasm');
           }
         },
       })

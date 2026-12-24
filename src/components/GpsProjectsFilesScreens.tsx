@@ -741,7 +741,7 @@ export function SettingsScreen({
     <div className="animate-panel max-w-2xl mx-auto space-y-5">
       <ScreenHeader
         title="الإعدادات"
-        subtitle="بيانات المكتب، النسخ الاحتياطي، وتحميل ملف HTML المستقل"
+        subtitle="بيانات المكتب والنسخ الاحتياطي وإدارة البيانات"
         onBack={onBack}
       />
 
@@ -759,23 +759,6 @@ export function SettingsScreen({
             className="surface-input w-full min-h-[44px] rounded-xl px-3.5 text-sm"
           />
         </label>
-      </div>
-
-      {/* Standalone HTML single file download */}
-      <div className="gold-card rounded-2xl p-5 space-y-3">
-        <h2 className="font-display font-bold text-base text-[#f3d78a]">ملف HTML المستقل الواحد</h2>
-        <p className="text-xs sm:text-sm text-[#bfb191] leading-relaxed">
-          حمّل التطبيق بالكامل في ملف HTML واحد يجمع التصميم والبرمجة معاً ليعمل مباشرة عند فتحه في أي متصفح على الهاتف أو الكمبيوتر بدون إنترنت.
-        </p>
-        <a
-          href="/alaa-ai-single-file.html"
-          download="alaa-ai-arabic-genius.html"
-          onClick={() => onToast('بدأ تنزيل ملف HTML الكامل.', 'success')}
-          className="gold-btn w-full min-h-[48px] rounded-xl flex items-center justify-center gap-2 text-sm"
-        >
-          <Download className="w-4 h-4" />
-          <span>تحميل التطبيق في ملف HTML واحد</span>
-        </a>
       </div>
 
       <div className="gold-card rounded-2xl p-5 space-y-3">

@@ -60,6 +60,7 @@ export default defineConfig(() => {
             '**/assets/aistudio/**',
             '**/assets/alaa-*.jpg',
             '**/pdf.worker-*.mjs',
+            '**/wasm/**',
             'alaa-ai-single-file.html',
             'autocad-studio-standalone.html',
           ],
@@ -74,6 +75,7 @@ export default defineConfig(() => {
             /^\/_/,
             /\.html$/i,
             /\.webmanifest$/i,
+            /\.wasm$/i,
           ],
           runtimeCaching: [
             {
@@ -82,7 +84,10 @@ export default defineConfig(() => {
             },
             {
               urlPattern: ({ url, sameOrigin }) =>
-                sameOrigin && (url.pathname.startsWith('/assets/aistudio/') || url.pathname.includes('pdf.worker-')),
+                sameOrigin &&
+                (url.pathname.startsWith('/assets/aistudio/') ||
+                  url.pathname.startsWith('/wasm/') ||
+                  url.pathname.includes('pdf.worker-')),
               handler: 'CacheFirst',
               options: {
                 cacheName: 'app-heavy-assets-cache',
