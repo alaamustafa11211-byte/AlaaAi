@@ -73,6 +73,7 @@ export default defineConfig(() => {
             /^\/api\//,
             /^\/__/,
             /^\/_/,
+            /^\/\.well-known\//,
             /\.html$/i,
             /\.webmanifest$/i,
             /\.wasm$/i,

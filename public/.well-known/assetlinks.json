@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.alaa_ai.twa",
+      "sha256_cert_fingerprints": [
+        "37:28:27:6C:86:BC:22:00:E3:C4:37:1F:61:72:2B:57:A8:92:D9:11:8C:8D:28:45:E5:22:71:94:41:DA:39:48"
+      ]
+    }
+  }
+]
