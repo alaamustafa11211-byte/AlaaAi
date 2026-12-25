@@ -16,6 +16,7 @@ import {
   Sparkles,
   Info,
   Image as ImageIcon,
+  Route,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -59,6 +60,7 @@ import {
 } from './components/GpsProjectsFilesScreens';
 import { GpsAndSdrSuiteScreen } from './components/GpsAndSdrSuite';
 import { SurveyingLibraryScreen } from './components/SurveyingLibrary';
+import { SurveyWorksScreen } from './components/SurveyWorksScreen';
 import { LispLibraryScreen } from './components/LispLibrary';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
@@ -223,6 +225,7 @@ export default function App() {
     { id: 'home', label: 'الرئيسية', icon: <Home className="w-4 h-4" /> },
     { id: 'autocad', label: 'AutoCAD Studio', icon: <AutoCadEmblem size={18} /> },
     { id: 'gps', label: 'GPS ومحول SDR', icon: <MapPin className="w-4 h-4" /> },
+    { id: 'surveyworks', label: 'أعمال مساحة', icon: <Route className="w-4 h-4" /> },
     { id: 'engineering', label: 'قسم الهندسة', icon: <HardHat className="w-4 h-4" /> },
     { id: 'civil', label: 'Civil Tools', icon: <Compass className="w-4 h-4" /> },
     { id: 'camera', label: 'الكاميرا الذكية', icon: <Camera className="w-4 h-4" /> },
@@ -481,6 +484,10 @@ export default function App() {
 
           {screen === 'surveylib' && (
             <SurveyingLibraryScreen onBack={() => navigate('engineering')} />
+          )}
+
+          {screen === 'surveyworks' && (
+            <SurveyWorksScreen onBack={() => navigate('home')} />
           )}
 
           {screen === 'lisp' && (

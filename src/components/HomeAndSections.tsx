@@ -22,6 +22,7 @@ import {
   Mail,
   Sparkles,
   BookOpen,
+  Route,
 } from 'lucide-react';
 import { AppSettings, ScreenId } from '../types';
 import { AiHexBadge, AutoCadEmblem, PortraitAvatar, ScreenHeader } from './UiPrimitives';
@@ -156,6 +157,28 @@ export function HomeDashboard({
         </div>
       </section>
 
+      {/* Featured Survey Works Shortcut ("أعمال مساحة") */}
+      <section aria-label="أعمال مساحة">
+        <button
+          type="button"
+          onClick={() => onNavigate('surveyworks')}
+          className="gold-card gold-card-interactive w-full rounded-2xl p-4 flex items-center justify-between gap-3 border-[#e2b859]/45 cursor-pointer text-right bg-gradient-to-l from-[#1a1409] to-[#0b0906]"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 rounded-xl bg-[#e2b859]/15 border border-[#e2b859]/45 flex items-center justify-center shrink-0">
+              <Route className="w-6 h-6 text-[#fae8b2]" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display font-extrabold text-base text-[#fae8b2]">أعمال مساحة</h2>
+              <p className="text-xs text-[#cbb88c] truncate">
+                شرح مفصل: الصرف · الطرق · الإنشاءات · الكباري · الستيل
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-display font-bold text-[#e2b859] shrink-0">افتح</span>
+        </button>
+      </section>
+
       {/* Install App on Phone (PWA) */}
       <section aria-label="تثبيت التطبيق على الهاتف">
         <PWAInstallButton variant="card" onToast={onToast} />
@@ -237,6 +260,12 @@ export function EngineeringDepartment({
       title: 'تعليم المساحة',
       subtitle: 'شرح كل أجهزة المساحة والقوانين',
       icon: <BookOpen className="w-7 h-7 text-[#e2b859]" />,
+    },
+    {
+      id: 'surveyworks',
+      title: 'أعمال مساحة',
+      subtitle: 'الصرف - الطرق - الإنشاءات - الكباري - الستيل',
+      icon: <Route className="w-7 h-7 text-[#e2b859]" />,
     },
     {
       id: 'lisp',

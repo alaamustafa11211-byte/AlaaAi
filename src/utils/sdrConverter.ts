@@ -152,6 +152,28 @@ export interface SdrExportOptions {
   autoIndexNumeric?: boolean;
 }
 
+export interface SdrExportReport {
+  content: string;
+  inputCount: number;
+  exportedCount: number;
+  skippedCount: number;
+  dedupedIdsCount: number;
+  sanitizedIdsCount: number;
+  truncatedDecimalsCount: number;
+  roundTripCount: number;
+  roundTripOk: boolean;
+  maxDeltaM: number;
+  warnings: string[];
+}
+
+export interface ParseSurveyResult {
+  points: SurveyPoint[];
+  detectedFormat: string;
+  warnings: string[];
+  skippedLines: number;
+  autoDetectedOrder?: 'PNEZD' | 'PENZD' | 'NEZ';
+}
+
 export const DEFAULT_SDR_EXPORT_OPTIONS: Required<SdrExportOptions> = {
   version: 'SDR33',
   recordType: '08KI',
@@ -163,11 +185,26 @@ export const DEFAULT_SDR_EXPORT_OPTIONS: Required<SdrExportOptions> = {
 };
 
 /**
+ * Smart file decoder: prefers UTF-8 and falls back to Windows-1256 (Arabic ANSI)
+ * when exported from desktop Excel or older surveying software.
+ */
+export async function readFileSmartText(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+  if (!utf8.includes('\uFFFD')) return utf8;
+  try {
+    return new TextDecoder('windows-1256').decode(buf);
+  } catch {
+    return utf8;
+  }
+}
+
+/**
  * Strips non-ASCII / Arabic / control characters so Total Stations
  * (Sokkia SET / CX / FX / IM) never reject the exported .sdr file.
  */
 export function sanitizeSdrText(raw: string, fallback = 'PT', maxLen = 16): string {
-  const cleaned = raw
+  const cleaned = String(raw ?? '')
     .normalize('NFKD')
     .replace(/[^\x20-\x7E]/g, '')
     .replace(/[\t\r\n]+/g, ' ')
@@ -189,22 +226,238 @@ function formatSdrTimestamp(date: Date): string {
   return `${dd}-${mmm}-${yy} ${hh}:${mm}`;
 }
 
+function cleanCell(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function parseStrictNumber(raw: string): number {
+  const cleaned = cleanCell(raw);
+  if (!cleaned) return NaN;
+  // Support European decimal comma only when no dot is present (e.g. "24,850")
+  const normalized = cleaned.includes('.') ? cleaned.replace(/,/g, '') : cleaned.replace(',', '.');
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function parseGsiWordValue(word: string): number {
+  // GSI word format: e.g. 81..00+0000335412110 -> word index 0..1, unit digit at 5, sign at 6
+  const signIdx = Math.max(word.indexOf('+'), word.indexOf('-'));
+  if (signIdx < 6) return NaN;
+  const sign = word[signIdx] === '-' ? -1 : 1;
+  const unitChar = word[signIdx - 1];
+  const digits = word.slice(signIdx + 1).replace(/[^0-9]/g, '');
+  if (!digits) return NaN;
+  const rawInt = Number(digits);
+  if (!Number.isFinite(rawInt)) return NaN;
+  // Leica GSI unit codes: 0 = 1mm, 1 = 1/1000ft, 6 = 0.1mm, 8 = 0.01mm (sometimes 0.1mm in GSI-16)
+  let scale = 1000;
+  if (unitChar === '6') scale = 10000;
+  else if (unitChar === '8') scale = word.length > 16 ? 10000 : 10000;
+  else if (unitChar === '1') scale = 1000;
+  return (sign * rawInt) / scale;
+}
+
+function parseLeicaGsi(lines: string[]): SurveyPoint[] {
+  const points: SurveyPoint[] = [];
+  for (const line of lines) {
+    if (!/^(\*)?11/.test(line.trim())) continue;
+    const words = line.replace(/^\*/, '').trim().split(/\s+/);
+    let id = '';
+    let e = NaN;
+    let n = NaN;
+    let z = 0;
+    let hasZ = false;
+    let code = 'PT';
+    for (const w of words) {
+      if (w.startsWith('11')) {
+        const signIdx = Math.max(w.indexOf('+'), w.indexOf('-'));
+        if (signIdx > 0) id = w.slice(signIdx + 1).replace(/^0+/, '') || '0';
+      } else if (w.startsWith('81')) {
+        e = parseGsiWordValue(w);
+      } else if (w.startsWith('82')) {
+        n = parseGsiWordValue(w);
+      } else if (w.startsWith('83')) {
+        const zv = parseGsiWordValue(w);
+        if (Number.isFinite(zv)) {
+          z = zv;
+          hasZ = true;
+        }
+      } else if (w.startsWith('71')) {
+        const signIdx = Math.max(w.indexOf('+'), w.indexOf('-'));
+        if (signIdx > 0) {
+          const c = w.slice(signIdx + 1).trim();
+          if (c) code = c;
+        }
+      }
+    }
+    if (Number.isFinite(e) && Number.isFinite(n)) {
+      points.push({
+        id: id || `P${points.length + 1}`,
+        n,
+        e,
+        z: hasZ ? z : 0,
+        code,
+      });
+    }
+  }
+  return points;
+}
+
+function parseDxfPoints(lines: string[]): SurveyPoint[] {
+  const points: SurveyPoint[] = [];
+  let inEntities = false;
+  let entityType = '';
+  let layer = 'PT';
+  let x = NaN;
+  let y = NaN;
+  let z = 0;
+  let textVal = '';
+  let polyVerts: Array<{ x: number; y: number; z: number; layer: string }> = [];
+  let curV: { x?: number; y?: number; z?: number } | null = null;
+
+  const flushEntity = () => {
+    if (entityType === 'POINT' || entityType === 'CIRCLE' || entityType === 'INSERT') {
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        points.push({
+          id: `P${points.length + 1}`,
+          e: x,
+          n: y,
+          z: Number.isFinite(z) ? z : 0,
+          code: layer || entityType,
+        });
+      }
+    } else if (entityType === 'LWPOLYLINE') {
+      if (curV && Number.isFinite(curV.x) && Number.isFinite(curV.y)) {
+        polyVerts.push({ x: curV.x!, y: curV.y!, z: Number.isFinite(z) ? z : 0, layer });
+      }
+      polyVerts.forEach((v, idx) => {
+        points.push({
+          id: `PL${idx + 1}`,
+          e: v.x,
+          n: v.y,
+          z: v.z,
+          code: v.layer || 'POLY',
+        });
+      });
+    } else if ((entityType === 'TEXT' || entityType === 'MTEXT') && Number.isFinite(x) && Number.isFinite(y)) {
+      const cleaned = textVal.replace(/\\P/g, ' ').replace(/\{|\}/g, '').trim();
+      const numVal = Number(cleaned);
+      if (Number.isFinite(numVal) && cleaned !== '' && Math.abs(numVal) < 20000) {
+        points.push({
+          id: `T${points.length + 1}`,
+          e: x,
+          n: y,
+          z: numVal,
+          code: layer || 'LVL',
+        });
+      }
+    }
+    entityType = '';
+    layer = 'PT';
+    x = NaN;
+    y = NaN;
+    z = 0;
+    textVal = '';
+    polyVerts = [];
+    curV = null;
+  };
+
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = lines[i].trim();
+    const val = lines[i + 1].trim();
+    if (code === '2' && val.toUpperCase() === 'ENTITIES') {
+      inEntities = true;
+      continue;
+    }
+    if (!inEntities) continue;
+    if (code === '0') {
+      flushEntity();
+      if (val.toUpperCase() === 'ENDSEC' || val.toUpperCase() === 'EOF') {
+        inEntities = false;
+        continue;
+      }
+      entityType = val.toUpperCase();
+      continue;
+    }
+    if (!entityType) continue;
+    if (code === '8') layer = val || 'PT';
+    else if (code === '1') textVal += val;
+    else if (code === '30') z = Number(val) || 0;
+    else if (code === '38' && entityType === 'LWPOLYLINE') z = Number(val) || 0;
+    else if (entityType === 'LWPOLYLINE') {
+      if (code === '10') {
+        if (curV && Number.isFinite(curV.x) && Number.isFinite(curV.y)) {
+          polyVerts.push({ x: curV.x!, y: curV.y!, z: Number.isFinite(z) ? z : 0, layer });
+        }
+        curV = { x: Number(val) };
+      } else if (code === '20' && curV) {
+        curV.y = Number(val);
+      }
+    } else {
+      if (code === '10') x = Number(val);
+      else if (code === '20') y = Number(val);
+    }
+  }
+  if (inEntities) flushEntity();
+  return points;
+}
+
 /**
- * Parses Sokkia SDR33/SDR20 files (fixed-width 08KI/08TP/08MC, 02TP, delimited SDR)
- * AND gracefully parses CSV / TXT PNEZD files so users can convert in ANY direction!
+ * Parses Sokkia SDR33/SDR20 (ALL 08/02 coordinate record types), Leica GSI-8/16,
+ * AutoCAD DXF (POINT/CIRCLE/INSERT/LWPOLYLINE/LEVEL TEXT), and CSV/TXT (with quotes,
+ * headers, auto-detected E/N order, or no-ID numeric coordinate rows).
  */
-export function parseSurveyFile(rawText: string): { points: SurveyPoint[]; detectedFormat: string } {
-  const lines = rawText
+export function parseSurveyFile(rawText: string): ParseSurveyResult {
+  const rawLines = rawText
     .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
-    .split('\n')
+    .split('\n');
+
+  const lines = rawLines
     .map((l) => l.replace(/\s+$/, ''))
     .filter((l) => l.trim().length > 0);
 
-  const points: SurveyPoint[] = [];
+  const warnings: string[] = [];
+  let skippedLines = 0;
+
+  // 1) AutoCAD DXF check
+  if (rawText.includes('ENTITIES') && rawText.includes('SECTION')) {
+    const dxfPts = parseDxfPoints(rawLines);
+    if (dxfPts.length > 0) {
+      return {
+        points: dxfPts,
+        detectedFormat: 'AutoCAD DXF (Points / Polylines / Levels)',
+        warnings: ['تأكد من ترتيب الإحداثيات (E = X, N = Y) وتفعيل/إلغاء تبديل E ↔ N عند الحاجة.'],
+        skippedLines: 0,
+        autoDetectedOrder: 'PENZD',
+      };
+    }
+  }
+
+  // 2) Leica GSI check (handles both 810000+ and 81..00+ styles)
+  if (lines.some((l) => /^(\*)?11[\d.]{4}[+-]/.test(l.trim()) && /81[\d.]{4}[+-]/.test(l))) {
+    const gsiPts = parseLeicaGsi(lines);
+    if (gsiPts.length > 0) {
+      return {
+        points: gsiPts,
+        detectedFormat: 'Leica GSI-8 / GSI-16',
+        warnings,
+        skippedLines: Math.max(0, lines.filter((l) => /^(\*)?11/.test(l.trim())).length - gsiPts.length),
+        autoDetectedOrder: 'PENZD',
+      };
+    }
+  }
+
+  // 3) Sokkia SDR33 / SDR20 check — accepts ALL real coordinate record codes!
+  const sdrPoints: SurveyPoint[] = [];
   let isSdr = false;
   let detectedSdr20 = false;
+  const SDR_COORD_RE = /^(08|02)(KI|TP|MC|OC|BS|SS|CP|ST|RE|SO|UP|NM|KD|FC)/i;
 
   for (const line of lines) {
     if (/^00NMSDR20/i.test(line)) {
@@ -216,97 +469,178 @@ export function parseSurveyFile(rawText: string): { points: SurveyPoint[]; detec
       isSdr = true;
       continue;
     }
+    // Skip non-coordinate metadata records silently
+    if (/^(00|01|03|04|05|06|07|09|10|11|12|13)/.test(line)) {
+      if (/^(00NM|10NM|06NM|01NM)/i.test(line)) isSdr = true;
+      continue;
+    }
 
-    // Classic Sokkia SDR33/SDR20 record codes: 08KI, 08TP, 08MC, 02TP, 08NM
-    if (/^(08|02)(KI|TP|MC|NM|KD)/i.test(line)) {
+    if (SDR_COORD_RE.test(line)) {
       isSdr = true;
 
-      // 1) Fixed-width SDR33 (4 + 16 ID + 16 N + 16 E + 16 Z + optional 16 Code)
-      if (!detectedSdr20 && line.length >= 68) {
+      // 3a) Fixed-width SDR33 (4 + 16 ID + 16 N + 16 E + 16 Z + optional 16 Code)
+      if (!detectedSdr20 && line.length >= 52) {
         const id = line.slice(4, 20).trim();
         const nStr = line.slice(20, 36).trim();
         const eStr = line.slice(36, 52).trim();
-        const zStr = line.slice(52, 68).trim();
-        const n = Number(nStr);
-        const e = Number(eStr);
-        const z = zStr ? Number(zStr) : 0;
-        const code = line.slice(68, 84).trim() || line.slice(68).trim() || 'PT';
+        const zStr = line.length >= 68 ? line.slice(52, 68).trim() : line.slice(52).trim();
+        const n = parseStrictNumber(nStr);
+        const e = parseStrictNumber(eStr);
+        const z = zStr ? parseStrictNumber(zStr) : 0;
+        const code = line.length >= 68 ? line.slice(68, 84).trim() || line.slice(68).trim() || 'PT' : 'PT';
         if (id && nStr !== '' && eStr !== '' && Number.isFinite(n) && Number.isFinite(e)) {
-          points.push({ id, n, e, z: Number.isFinite(z) ? z : 0, code });
+          sdrPoints.push({ id, n, e, z: Number.isFinite(z) ? z : 0, code });
           continue;
         }
       }
 
-      // 2) Fixed-width SDR20 (4 + 4 ID + 10 N + 10 E + 10 Z + optional 16 Code)
-      if (line.length >= 38 && (detectedSdr20 || line.length < 68)) {
+      // 3b) Fixed-width SDR20 (4 + 4 ID + 10 N + 10 E + 10 Z + optional 16 Code)
+      if (line.length >= 28 && (detectedSdr20 || line.length < 68)) {
         const id = line.slice(4, 8).trim();
         const nStr = line.slice(8, 18).trim();
         const eStr = line.slice(18, 28).trim();
-        const zStr = line.slice(28, 38).trim();
-        const n = Number(nStr);
-        const e = Number(eStr);
-        const z = zStr ? Number(zStr) : 0;
-        const code = line.slice(38, 54).trim() || line.slice(38).trim() || 'PT';
+        const zStr = line.length >= 38 ? line.slice(28, 38).trim() : line.slice(28).trim();
+        const n = parseStrictNumber(nStr);
+        const e = parseStrictNumber(eStr);
+        const z = zStr ? parseStrictNumber(zStr) : 0;
+        const code = line.length >= 38 ? line.slice(38, 54).trim() || line.slice(38).trim() || 'PT' : 'PT';
         if (id && nStr !== '' && eStr !== '' && Number.isFinite(n) && Number.isFinite(e)) {
-          points.push({ id, n, e, z: Number.isFinite(z) ? z : 0, code });
+          sdrPoints.push({ id, n, e, z: Number.isFinite(z) ? z : 0, code });
           continue;
         }
       }
 
-      // 3) Whitespace-delimited SDR fallback
-      const tail = line.slice(4);
-      const tokens = tail.trim().split(/\s+/);
-      if (tokens.length >= 4 && !Number.isNaN(Number(tokens[1])) && !Number.isNaN(Number(tokens[2]))) {
-        points.push({
-          id: tokens[0],
-          n: parseFloat(tokens[1]) || 0,
-          e: parseFloat(tokens[2]) || 0,
-          z: parseFloat(tokens[3]) || 0,
-          code: tokens.slice(4).join(' ') || 'PT',
-        });
+      // 3c) Whitespace-delimited SDR fallback
+      const tail = line.slice(4).trim();
+      const tokens = tail.split(/\s+/);
+      if (tokens.length >= 3) {
+        const n = parseStrictNumber(tokens[1]);
+        const e = parseStrictNumber(tokens[2]);
+        const z = tokens.length >= 4 ? parseStrictNumber(tokens[3]) : 0;
+        if (Number.isFinite(n) && Number.isFinite(e)) {
+          sdrPoints.push({
+            id: tokens[0],
+            n,
+            e,
+            z: Number.isFinite(z) ? z : 0,
+            code: tokens.slice(4).join(' ') || 'PT',
+          });
+          continue;
+        }
       }
+
+      skippedLines++;
     }
   }
 
-  if (isSdr && points.length > 0) {
-    return { points, detectedFormat: detectedSdr20 ? 'Sokkia SDR20' : 'Sokkia SDR33' };
+  if (isSdr && sdrPoints.length > 0) {
+    if (skippedLines > 0) {
+      warnings.push(`تم تخطي ${skippedLines} سجل SDR غير مكتمل الإحداثيات.`);
+    }
+    return {
+      points: sdrPoints,
+      detectedFormat: detectedSdr20 ? 'Sokkia SDR20' : 'Sokkia SDR33',
+      warnings,
+      skippedLines,
+      autoDetectedOrder: 'PNEZD',
+    };
   }
 
-  // Delimited CSV / TXT (P,N,E,Z,Code or P,E,N,Z,Code)
+  // 4) Delimited CSV / TXT / PTS / DAT
+  const csvPoints: SurveyPoint[] = [];
+  let detectedOrder: 'PNEZD' | 'PENZD' | 'NEZ' = 'PNEZD';
+
   for (const line of lines) {
-    if (/^(name|pt|point|id|station)/i.test(line.trim())) continue;
-    const parts = line.split(/[,\t;]+/).map((p) => p.trim());
-    if (parts.length < 3) {
-      const ws = line.trim().split(/\s+/);
-      if (ws.length >= 3) {
-        const n = parseFloat(ws[1]);
-        const e = parseFloat(ws[2]);
-        if (Number.isFinite(n) && Number.isFinite(e)) {
-          points.push({
-            id: ws[0],
-            n,
-            e,
-            z: Number.isFinite(parseFloat(ws[3])) ? parseFloat(ws[3]) : 0,
-            code: ws.slice(4).join(' ') || 'PT',
-          });
-        }
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) continue;
+
+    // Detect header row & column order (E before N vs N before E) — handles quoted headers too!
+    const lower = trimmed.toLowerCase().replace(/["']/g, ' ');
+    if (/(^|[,\t;\s])(point|pt|name|id|station|north|northing|east|easting|elev|elevation|code)([,\t;\s]|$)/i.test(lower) && !/\d{4,}/.test(lower)) {
+      const eIdx = lower.search(/\b(east|easting|e|x)\b/);
+      const nIdx = lower.search(/\b(north|northing|n|y)\b/);
+      if (eIdx >= 0 && nIdx >= 0 && eIdx < nIdx) {
+        detectedOrder = 'PENZD';
       }
       continue;
     }
-    const n = parseFloat(parts[1]);
-    const e = parseFloat(parts[2]);
-    if (Number.isFinite(n) && Number.isFinite(e)) {
-      points.push({
-        id: parts[0],
-        n,
-        e,
-        z: Number.isFinite(parseFloat(parts[3])) ? parseFloat(parts[3]) : 0,
-        code: parts.slice(4).join(' ') || 'PT',
-      });
+
+    const hasDelim = /[,\t;]/.test(trimmed);
+    const parts = (hasDelim ? trimmed.split(/[,\t;]+/) : trimmed.split(/\s+/))
+      .map(cleanCell);
+
+    // Strip trailing empty columns
+    while (parts.length > 0 && parts[parts.length - 1] === '') parts.pop();
+
+    if (parts.length < 2) {
+      skippedLines++;
+      continue;
     }
+
+    // Check if row has NO Point ID (first 2 or 3 columns are ALL numeric coordinates!)
+    const p0 = parseStrictNumber(parts[0]);
+    const p1 = parseStrictNumber(parts[1]);
+    const p2 = parts.length >= 3 ? parseStrictNumber(parts[2]) : NaN;
+    const p3 = parts.length >= 4 ? parseStrictNumber(parts[3]) : NaN;
+
+    const looksLikeNoId =
+      Number.isFinite(p0) &&
+      Number.isFinite(p1) &&
+      (Math.abs(p0) > 10000 || Math.abs(p1) > 10000) &&
+      (parts.length === 2 || (parts.length === 3 && Number.isFinite(p2)) || (parts.length === 4 && Number.isFinite(p2) && !Number.isFinite(p3)));
+
+    if (looksLikeNoId) {
+      detectedOrder = 'NEZ';
+      csvPoints.push({
+        id: `P${csvPoints.length + 1}`,
+        n: p0,
+        e: p1,
+        z: Number.isFinite(p2) ? p2 : 0,
+        code: parts.length >= 4 ? parts.slice(3).join(' ') || 'PT' : 'PT',
+      });
+      continue;
+    }
+
+    if (parts.length < 3 || !Number.isFinite(p1) || !Number.isFinite(p2)) {
+      skippedLines++;
+      continue;
+    }
+
+    const firstCoord = p1;
+    const secondCoord = p2;
+    const n = detectedOrder === 'PENZD' ? secondCoord : firstCoord;
+    const e = detectedOrder === 'PENZD' ? firstCoord : secondCoord;
+    const z = Number.isFinite(p3) ? p3 : 0;
+    const code = parts.slice(4).join(' ').trim() || 'PT';
+
+    csvPoints.push({
+      id: parts[0] || `P${csvPoints.length + 1}`,
+      n,
+      e,
+      z,
+      code,
+    });
   }
 
-  return { points, detectedFormat: points.length > 0 ? 'CSV / TXT (PNEZD)' : 'غير معروف' };
+  if (skippedLines > 0 && csvPoints.length > 0) {
+    warnings.push(`تم تجاهل ${skippedLines} سطر غير رقمي أو ناقص.`);
+  }
+  if (detectedOrder === 'PENZD') {
+    warnings.push('تم اكتشاف ترتيب الأعمدة تلقائياً: E ثم N (PENZD).');
+  } else if (detectedOrder === 'NEZ') {
+    warnings.push('الملف بدون عمود رقم نقطة — تم توليد ترقيم تلقائي P1, P2... بدون فقدان أي نقطة.');
+  }
+
+  return {
+    points: csvPoints,
+    detectedFormat:
+      csvPoints.length > 0
+        ? `CSV / TXT (${detectedOrder})`
+        : 'غير معروف',
+    warnings,
+    skippedLines,
+    autoDetectedOrder: detectedOrder,
+  };
 }
 
 function padField(s: string, len: number, align: SdrAlign = 'left'): string {
@@ -315,27 +649,59 @@ function padField(s: string, len: number, align: SdrAlign = 'left'): string {
   return align === 'right' ? ' '.repeat(gap) + clean : clean + ' '.repeat(gap);
 }
 
-function formatCoordField(val: number, len: number, decimals: 3 | 4, align: SdrAlign): string {
-  const safeVal = Number.isFinite(val) ? val : 0;
+function formatCoordField(
+  val: number,
+  len: number,
+  decimals: 3 | 4,
+  align: SdrAlign
+): { field: string; truncated: boolean } {
+  let safeVal = Number.isFinite(val) ? val : 0;
+  if (Math.abs(safeVal) < 1e-9) safeVal = 0; // avoid "-0.000"
   let str = safeVal.toFixed(decimals);
+  let truncated = false;
   if (str.length > len) {
-    // Reduce decimals cleanly if coordinate exceeds narrow SDR20 field width
+    truncated = true;
     for (let d = decimals - 1; d >= 0 && str.length > len; d--) {
       str = safeVal.toFixed(d);
     }
   }
-  return padField(str, len, align);
+  return { field: padField(str, len, align), truncated };
+}
+
+function makeUniqueSdrId(
+  baseId: string,
+  maxLen: number,
+  usedIds: Set<string>
+): { id: string; wasDeduped: boolean } {
+  const trimmed = baseId.slice(0, maxLen) || '1';
+  if (!usedIds.has(trimmed)) {
+    usedIds.add(trimmed);
+    return { id: trimmed, wasDeduped: false };
+  }
+  let counter = 2;
+  while (counter < 99999) {
+    const suffix = `_${counter}`;
+    const candidate = `${trimmed.slice(0, Math.max(1, maxLen - suffix.length))}${suffix}`;
+    if (!usedIds.has(candidate)) {
+      usedIds.add(candidate);
+      return { id: candidate, wasDeduped: true };
+    }
+    counter++;
+  }
+  usedIds.add(trimmed);
+  return { id: trimmed, wasDeduped: true };
 }
 
 /**
- * Exports survey points in strict Lazy Converter / Sokkia SDR33 or SDR20 format.
- * Uses pure printable ASCII and CRLF (\r\n) line endings for total-station compatibility.
+ * Exports survey points in strict Lazy Converter / Sokkia SDR33 or SDR20 format
+ * WITH full integrity verification: unique ASCII IDs, zero dropped valid points,
+ * CRLF endings, and automatic round-trip parse verification.
  */
-export function exportPointsToSdr33(
+export function exportPointsToSdr33WithReport(
   points: SurveyPoint[],
   jobName = 'ALAA_SITE',
   options?: SdrExportOptions
-): string {
+): SdrExportReport {
   const opts = { ...DEFAULT_SDR_EXPORT_OPTIONS, ...options };
   const safeJob = sanitizeSdrText(jobName, 'ALAA_SITE', 16).toUpperCase();
   const stamp = formatSdrTimestamp(new Date());
@@ -353,36 +719,112 @@ export function exportPointsToSdr33(
     out.push('01NM:SOKKIA SET    000000  0.000');
   }
 
+  const usedIds = new Set<string>();
+  const exportedSource: SurveyPoint[] = [];
+  let skippedCount = 0;
+  let dedupedIdsCount = 0;
+  let sanitizedIdsCount = 0;
+  let truncatedDecimalsCount = 0;
+
   points.forEach((p, idx) => {
+    if (!Number.isFinite(p.n) || !Number.isFinite(p.e)) {
+      skippedCount++;
+      return;
+    }
+
     const fallbackId = String(idx + 1);
     const rawCode = sanitizeSdrText(p.code || 'PT', 'PT', 16);
+    const zVal = Number.isFinite(p.z) ? p.z : 0;
 
     if (opts.version === 'SDR20') {
-      const cleanedDigits = p.id.replace(/\D/g, '');
-      const idVal =
+      const cleanedDigits = String(p.id ?? '').replace(/\D/g, '');
+      const baseNum =
         opts.autoIndexNumeric || !cleanedDigits
           ? String(idx + 1).slice(-4)
           : cleanedDigits.slice(-4);
+      if (baseNum !== String(p.id ?? '').trim()) sanitizedIdsCount++;
+      let idVal = baseNum;
+      if (usedIds.has(idVal)) {
+        let k = idx + 1;
+        while (usedIds.has(String(k).slice(-4))) k++;
+        idVal = String(k).slice(-4);
+        dedupedIdsCount++;
+      }
+      usedIds.add(idVal);
+
       const idField = padField(idVal, 4, 'right');
-      const nField = formatCoordField(p.n, 10, opts.decimals, opts.coordAlign);
-      const eField = formatCoordField(p.e, 10, opts.decimals, opts.coordAlign);
-      const zField = formatCoordField(p.z, 10, opts.decimals, opts.coordAlign);
+      const nf = formatCoordField(p.n, 10, opts.decimals, opts.coordAlign);
+      const ef = formatCoordField(p.e, 10, opts.decimals, opts.coordAlign);
+      const zf = formatCoordField(zVal, 10, opts.decimals, opts.coordAlign);
+      if (nf.truncated || ef.truncated || zf.truncated) truncatedDecimalsCount++;
       const codeField = padField(rawCode, 16, 'left');
-      out.push(`${opts.recordType}${idField}${nField}${eField}${zField}${codeField}`);
+      out.push(`${opts.recordType}${idField}${nf.field}${ef.field}${zf.field}${codeField}`);
     } else {
-      const idVal = opts.autoIndexNumeric
+      const baseId = opts.autoIndexNumeric
         ? fallbackId
         : sanitizeSdrText(p.id, fallbackId, 16);
-      const idField = padField(idVal, 16, 'left');
-      const nField = formatCoordField(p.n, 16, opts.decimals, opts.coordAlign);
-      const eField = formatCoordField(p.e, 16, opts.decimals, opts.coordAlign);
-      const zField = formatCoordField(p.z, 16, opts.decimals, opts.coordAlign);
+      if (baseId !== String(p.id ?? '').trim()) sanitizedIdsCount++;
+      const unique = makeUniqueSdrId(baseId, 16, usedIds);
+      if (unique.wasDeduped) dedupedIdsCount++;
+
+      const idField = padField(unique.id, 16, 'left');
+      const nf = formatCoordField(p.n, 16, opts.decimals, opts.coordAlign);
+      const ef = formatCoordField(p.e, 16, opts.decimals, opts.coordAlign);
+      const zf = formatCoordField(zVal, 16, opts.decimals, opts.coordAlign);
+      if (nf.truncated || ef.truncated || zf.truncated) truncatedDecimalsCount++;
       const codeField = padField(rawCode, 16, 'left');
-      out.push(`${opts.recordType}${idField}${nField}${eField}${zField}${codeField}`);
+      out.push(`${opts.recordType}${idField}${nf.field}${ef.field}${zf.field}${codeField}`);
     }
+
+    exportedSource.push({ id: p.id, n: p.n, e: p.e, z: zVal, code: rawCode });
   });
 
-  return out.join('\r\n') + '\r\n';
+  const content = out.join('\r\n') + '\r\n';
+
+  // Live automatic round-trip verification against our own parser!
+  const verify = parseSurveyFile(content);
+  let maxDeltaM = 0;
+  const compareLen = Math.min(exportedSource.length, verify.points.length);
+  for (let i = 0; i < compareLen; i++) {
+    const a = exportedSource[i];
+    const b = verify.points[i];
+    const d = Math.max(Math.abs(a.n - b.n), Math.abs(a.e - b.e), Math.abs(a.z - b.z));
+    if (d > maxDeltaM) maxDeltaM = d;
+  }
+
+  const warnings: string[] = [];
+  if (skippedCount > 0) warnings.push(`تم استبعاد ${skippedCount} نقطة بإحداثيات غير صالحة (NaN).`);
+  if (dedupedIdsCount > 0) warnings.push(`تم منع تكرار ${dedupedIdsCount} اسم نقطة تلقائياً حتى لا يمسحها التوتال ستيشن.`);
+  if (sanitizedIdsCount > 0) warnings.push(`تم تحويل ${sanitizedIdsCount} اسم نقطة إلى ASCII مقبول على أجهزة Sokkia.`);
+  if (truncatedDecimalsCount > 0 && opts.version === 'SDR20') {
+    warnings.push(`إصدار SDR20 قلّص خانات ${truncatedDecimalsCount} إحداثي بسبب عرض الحقل (10 خانات). ننصح باستخدام SDR33 للدقة الكاملة!`);
+  }
+
+  const tolerance = opts.version === 'SDR20' ? 0.5 : 0.002;
+  const roundTripOk =
+    verify.points.length === exportedSource.length && maxDeltaM <= tolerance;
+
+  return {
+    content,
+    inputCount: points.length,
+    exportedCount: exportedSource.length,
+    skippedCount,
+    dedupedIdsCount,
+    sanitizedIdsCount,
+    truncatedDecimalsCount,
+    roundTripCount: verify.points.length,
+    roundTripOk,
+    maxDeltaM,
+    warnings,
+  };
+}
+
+export function exportPointsToSdr33(
+  points: SurveyPoint[],
+  jobName = 'ALAA_SITE',
+  options?: SdrExportOptions
+): string {
+  return exportPointsToSdr33WithReport(points, jobName, options).content;
 }
 
 export function exportPointsToCsv(points: SurveyPoint[], order: 'PNEZD' | 'PENZD' = 'PNEZD', sep = ','): string {

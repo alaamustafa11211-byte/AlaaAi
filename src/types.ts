@@ -20,7 +20,8 @@ export type ScreenId =
   | 'about'
   | 'features'
   | 'surveylib'
-  | 'lisp';
+  | 'lisp'
+  | 'surveyworks';
 
 export type SavedRecordType = 'area' | 'boq' | 'level' | 'gps' | 'ocr' | 'camera' | 'civil' | 'cad' | 'unit';
 
