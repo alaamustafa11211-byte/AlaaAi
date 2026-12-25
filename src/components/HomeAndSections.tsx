@@ -22,11 +22,13 @@ import {
   Mail,
   Sparkles,
   BookOpen,
+  BookOpenCheck,
   Route,
 } from 'lucide-react';
 import { AppSettings, ScreenId } from '../types';
 import { AiHexBadge, AutoCadEmblem, PortraitAvatar, ScreenHeader } from './UiPrimitives';
 import { PWAInstallButton } from './PWAInstallButton';
+import { APP_GUIDE_LIST, hasUnseenGuideUpdates } from '../data/appGuideRegistry';
 import { shareOrCopy } from '../utils/storage';
 
 interface ToolCardItem {
@@ -157,21 +159,48 @@ export function HomeDashboard({
         </div>
       </section>
 
-      {/* Featured Survey Works Shortcut ("أعمال مساحة") */}
-      <section aria-label="أعمال مساحة">
+      {/* Featured Survey Works Shortcut ("أعمال مساحة") — single unique shortcut */}
+      <section aria-label="أعمال مساحة" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <button
           type="button"
           onClick={() => onNavigate('surveyworks')}
           className="gold-card gold-card-interactive w-full rounded-2xl p-4 flex items-center justify-between gap-3 border-[#e2b859]/45 cursor-pointer text-right bg-gradient-to-l from-[#1a1409] to-[#0b0906]"
         >
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-12 h-12 rounded-xl bg-[#e2b859]/15 border border-[#e2b859]/45 flex items-center justify-center shrink-0">
               <Route className="w-6 h-6 text-[#fae8b2]" />
             </div>
             <div className="min-w-0">
               <h2 className="font-display font-extrabold text-base text-[#fae8b2]">أعمال مساحة</h2>
               <p className="text-xs text-[#cbb88c] truncate">
-                شرح مفصل: الصرف · الطرق · الإنشاءات · الكباري · الستيل
+                الصرف · الطرق · الإنشاءات · الكباري · الستيل
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-display font-bold text-[#e2b859] shrink-0">افتح</span>
+        </button>
+
+        {/* Auto-synced App Guide & How-To-Use Card */}
+        <button
+          type="button"
+          onClick={() => onNavigate('guide')}
+          className="gold-card gold-card-interactive w-full rounded-2xl p-4 flex items-center justify-between gap-3 border-[#e2b859]/45 cursor-pointer text-right bg-gradient-to-l from-[#16130b] to-[#0b0906]"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-12 h-12 rounded-xl bg-[#e2b859]/15 border border-[#e2b859]/45 flex items-center justify-center shrink-0">
+              <BookOpenCheck className="w-6 h-6 text-[#fae8b2]" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="font-display font-extrabold text-base text-[#fae8b2]">دليل التطبيق</h2>
+                {hasUnseenGuideUpdates() && (
+                  <span className="text-[10px] font-display font-bold px-2 py-0.5 rounded-md bg-emerald-950/70 border border-emerald-400/50 text-emerald-200">
+                    جديد
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#cbb88c] truncate">
+                شرح وطريقة تشغيل كل أداة ({APP_GUIDE_LIST.length} أداة) · يتحدث تلقائياً
               </p>
             </div>
           </div>

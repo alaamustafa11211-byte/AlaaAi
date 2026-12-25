@@ -16,6 +16,7 @@ import {
   Sparkles,
   Info,
   Image as ImageIcon,
+  BookOpenCheck,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -61,6 +62,7 @@ import { GpsAndSdrSuiteScreen } from './components/GpsAndSdrSuite';
 import { SurveyingLibraryScreen } from './components/SurveyingLibrary';
 import { SurveyWorksScreen } from './components/SurveyWorksScreen';
 import { LispLibraryScreen } from './components/LispLibrary';
+import { AppGuideScreen } from './components/AppGuideScreen';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 export default function App() {
@@ -231,6 +233,7 @@ export default function App() {
     { id: 'ai', label: 'الذكاء الاصطناعي', icon: <Bot className="w-4 h-4" /> },
     { id: 'files', label: 'ملفاتي', icon: <FolderOpen className="w-4 h-4" /> },
     { id: 'settings', label: 'الإعدادات', icon: <Settings className="w-4 h-4" /> },
+    { id: 'guide', label: 'دليل التطبيق والشرح', icon: <BookOpenCheck className="w-4 h-4" /> },
     { id: 'features', label: 'مميزات التطبيق', icon: <Sparkles className="w-4 h-4" /> },
     { id: 'about', label: 'حول التطبيق', icon: <Info className="w-4 h-4" /> },
   ];
@@ -490,6 +493,18 @@ export default function App() {
 
           {screen === 'lisp' && (
             <LispLibraryScreen onBack={() => navigate('engineering')} onToast={showToast} />
+          )}
+
+          {screen === 'guide' && (
+            <AppGuideScreen
+              savedCount={records.length}
+              gpsCount={gpsPoints.length}
+              projectsCount={projects.length}
+              cadCount={cadFiles.length}
+              onNavigate={navigate}
+              onBack={() => navigate('home')}
+              onToast={showToast}
+            />
           )}
         </main>
 
