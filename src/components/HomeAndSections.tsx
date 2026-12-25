@@ -262,12 +262,6 @@ export function EngineeringDepartment({
       icon: <BookOpen className="w-7 h-7 text-[#e2b859]" />,
     },
     {
-      id: 'surveyworks',
-      title: 'أعمال مساحة',
-      subtitle: 'الصرف - الطرق - الإنشاءات - الكباري - الستيل',
-      icon: <Route className="w-7 h-7 text-[#e2b859]" />,
-    },
-    {
       id: 'lisp',
       title: 'مكتبة الليسبات',
       subtitle: 'تحميل ليسبات .lsp للأوتوكاد',

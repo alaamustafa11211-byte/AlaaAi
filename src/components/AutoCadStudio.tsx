@@ -801,22 +801,53 @@ export function AutoCadStudioScreen({
     setEntities(next);
   };
 
+  const deleteSelected = () => {
+    if (selectedIds.length === 0) {
+      setTool('erase');
+      setDraftStart(null);
+      setPolyDraft([]);
+      setMoveRef(null);
+      pushLog('ERASE: Tap any object to delete it.');
+      return;
+    }
+    const delSet = new Set(selectedIds);
+    const count = selectedIds.length;
+    commitEntities(entities.filter((x) => !delSet.has(x.id)));
+    setSelectedIds([]);
+    pushLog(`ERASE: ${count} object(s) deleted.`);
+  };
+
   const undo = () => {
-    if (undoStack.length === 0) return;
+    if (polyDraft.length > 0) {
+      setPolyDraft((pts) => pts.slice(0, -1));
+      pushLog('UNDO: Removed last draft point.');
+      return;
+    }
+    if (undoStack.length === 0) {
+      pushLog('UNDO: Nothing to undo.');
+      return;
+    }
     const prev = undoStack[undoStack.length - 1];
     setUndoStack((s) => s.slice(0, -1));
     setRedoStack((r) => [...r, entities]);
     setEntities(prev);
-    pushLog('Command: UNDO');
+    setSelectedIds([]);
+    setDraftStart(null);
+    pushLog(`Command: UNDO (${undoStack.length - 1} left)`);
   };
 
   const redo = () => {
-    if (redoStack.length === 0) return;
+    if (redoStack.length === 0) {
+      pushLog('REDO: Nothing to redo.');
+      return;
+    }
     const next = redoStack[redoStack.length - 1];
     setRedoStack((r) => r.slice(0, -1));
     setUndoStack((s) => [...s, entities]);
     setEntities(next);
-    pushLog('Command: REDO');
+    setSelectedIds([]);
+    setDraftStart(null);
+    pushLog(`Command: REDO (${redoStack.length - 1} left)`);
   };
 
   const fitView = (
@@ -3046,8 +3077,38 @@ export function AutoCadStudioScreen({
           >
             <Download className="w-3.5 h-3.5" /><span className="hidden sm:inline">حفظ بكل الصيغ</span>
           </button>
-          <button type="button" onClick={undo} disabled={undoStack.length === 0} className="h-8 px-2 rounded hover:bg-white/10 disabled:opacity-30 cursor-pointer" title="Undo"><Undo2 className="w-4 h-4" /></button>
-          <button type="button" onClick={redo} disabled={redoStack.length === 0} className="h-8 px-2 rounded hover:bg-white/10 disabled:opacity-30 cursor-pointer" title="Redo"><Redo2 className="w-4 h-4" /></button>
+          <button
+            type="button"
+            onClick={undo}
+            disabled={undoStack.length === 0 && polyDraft.length === 0}
+            className="h-8 px-2 rounded bg-[#1f2430] hover:bg-[#2b3242] border border-white/10 text-[#fae8b2] text-[11px] font-display font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
+            title="تراجع Undo (Ctrl+Z)"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">تراجع</span>
+          </button>
+          <button
+            type="button"
+            onClick={redo}
+            disabled={redoStack.length === 0}
+            className="h-8 px-2 rounded bg-[#1f2430] hover:bg-[#2b3242] border border-white/10 text-[#dce2ec] text-[11px] font-display font-bold flex items-center gap-1 disabled:opacity-30 cursor-pointer"
+            title="إعادة Redo (Ctrl+Y)"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={deleteSelected}
+            className={`h-8 px-2 rounded border text-[11px] font-display font-bold flex items-center gap-1 cursor-pointer ${
+              tool === 'erase' || selectedIds.length > 0
+                ? 'bg-red-900/55 border-red-400/70 text-red-100 hover:bg-red-800/70'
+                : 'bg-[#1f2430] border-white/10 text-red-300 hover:bg-red-900/35'
+            }`}
+            title={selectedIds.length > 0 ? `حذف المحدد (${selectedIds.length})` : 'حذف Erase (اضغط على أي عنصر لحذفه)'}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{selectedIds.length > 0 ? `حذف (${selectedIds.length})` : 'حذف'}</span>
+          </button>
           <button type="button" onClick={() => setShowProps((v) => !v)} className={`h-8 px-2 rounded cursor-pointer ${showProps ? 'bg-[#e2b859]/25 text-[#fae8b2]' : 'hover:bg-white/10'}`} title="الخصائص"><SlidersHorizontal className="w-4 h-4" /></button>
         </div>
       </header>
@@ -3085,6 +3146,36 @@ export function AutoCadStudioScreen({
               {ribbonBtn('select', 'تحديد', <MousePointer2 className="w-4 h-4" />)}
               {ribbonBtn('winselect', 'نافذة', <BoxSelect className="w-4 h-4 text-[#38bdf8]" />)}
               {ribbonBtn('pan', 'تحريك', <Hand className="w-4 h-4" />)}
+              <button
+                type="button"
+                onClick={undo}
+                disabled={undoStack.length === 0 && polyDraft.length === 0}
+                className="flex flex-col items-center justify-center min-w-[54px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer bg-[#1f2430] border border-[#e2b859]/30 text-[#fae8b2] hover:bg-[#2a3140] disabled:opacity-35"
+              >
+                <Undo2 className="w-4 h-4 text-[#e2b859]" />
+                <span className="mt-1">تراجع Undo</span>
+              </button>
+              <button
+                type="button"
+                onClick={redo}
+                disabled={redoStack.length === 0}
+                className="flex flex-col items-center justify-center min-w-[50px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer bg-[#1f2430] border border-transparent text-[#dce2ec] hover:bg-[#2a3140] disabled:opacity-35"
+              >
+                <Redo2 className="w-4 h-4 text-[#93c5fd]" />
+                <span className="mt-1">إعادة</span>
+              </button>
+              <button
+                type="button"
+                onClick={deleteSelected}
+                className={`flex flex-col items-center justify-center min-w-[54px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
+                  tool === 'erase' || selectedIds.length > 0
+                    ? 'bg-red-900/55 border-red-400 text-red-100'
+                    : 'bg-[#1f2430] border-red-500/35 text-red-300 hover:bg-red-900/35'
+                }`}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span className="mt-1">{selectedIds.length > 0 ? `حذف (${selectedIds.length})` : 'حذف Erase'}</span>
+              </button>
               <div className="w-px h-10 bg-white/10 mx-1 shrink-0" />
               {ribbonBtn('line', 'Line خط', <Minus className="w-4 h-4" />)}
               {ribbonBtn('polyline', 'Polyline', <Pentagon className="w-4 h-4" />)}
@@ -3149,7 +3240,7 @@ export function AutoCadStudioScreen({
               {ribbonBtn('mirror', 'Mirror', <FlipHorizontal2 className="w-4 h-4" />)}
               {ribbonBtn('arrayrect', 'Array مستطيل', <Grid3x3 className="w-4 h-4 text-[#e2b859]" />)}
               {ribbonBtn('arraypolar', 'Array دائري', <CircleDot className="w-4 h-4 text-[#e2b859]" />)}
-              {ribbonBtn('erase', 'Erase', <Eraser className="w-4 h-4 text-red-400" />)}
+              {ribbonBtn('erase', 'حذف Erase', <Eraser className="w-4 h-4 text-red-400" />)}
               <div className="w-px h-10 bg-white/10 mx-1 shrink-0" />
               <div className="flex items-center gap-1 text-[10px] shrink-0 px-1" dir="ltr">
                 <span className="text-[#9aa4b4]">O:</span><input value={offsetDist} onChange={(e) => setOffsetDist(e.target.value)} className="w-10 h-7 px-1 rounded bg-[#141821] border border-white/15 font-mono text-white" />
@@ -3845,6 +3936,55 @@ export function AutoCadStudioScreen({
               <span className="text-[11px] font-mono text-[#fae8b2] hidden sm:inline">LINE active · اكتب @dx,dy أو المسافة</span>
               <button type="button" onClick={() => { setDraftStart(null); polarGuideRef.current = null; }} className="px-2.5 py-1 rounded bg-[#e2b859] text-[#140f05] text-xs font-bold cursor-pointer">إنهاء</button>
               <button type="button" onClick={() => undo()} className="px-2.5 py-1 rounded border border-white/20 text-white text-xs cursor-pointer">تراجع</button>
+            </div>
+          )}
+
+          {/* Selected object(s) quick floating Delete / Undo bar */}
+          {selectedIds.length > 0 && tool !== 'align' && !(tool === 'line' && draftStart) && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#141821]/95 border border-[#e2b859]/60 rounded-xl px-3 py-1.5 shadow-xl z-10 whitespace-nowrap">
+              <span className="text-[11px] font-display font-bold text-[#38bdf8]">
+                محدد: {selectedIds.length}
+              </span>
+              <button
+                type="button"
+                onClick={deleteSelected}
+                className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-display font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>حذف</span>
+              </button>
+              <button
+                type="button"
+                onClick={undo}
+                disabled={undoStack.length === 0}
+                className="px-2.5 py-1 rounded-lg border border-white/20 text-[#fae8b2] text-xs font-display flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span>تراجع</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="px-2 py-1 rounded-lg border border-white/15 text-[#9aa4b4] text-xs cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          )}
+
+          {/* Erase mode hint pill */}
+          {tool === 'erase' && selectedIds.length === 0 && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-red-950/95 border border-red-400/60 rounded-xl px-3 py-1.5 shadow-xl z-10 whitespace-nowrap">
+              <span className="text-[11px] font-display font-bold text-red-100">
+                وضع الحذف نشط — اضغط على أي عنصر لحذفه
+              </span>
+              <button
+                type="button"
+                onClick={() => setTool('select')}
+                className="px-2 py-0.5 rounded border border-red-300/40 text-red-100 text-[10px] cursor-pointer"
+              >
+                إنهاء
+              </button>
             </div>
           )}
 
