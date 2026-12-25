@@ -49,6 +49,16 @@ import {
   etmToWgs84,
   wgs84ToEtm,
 } from '../utils/egyptEtm';
+import {
+  AIN_EL_ABD_SHIFTS,
+  AinElAbdShiftId,
+  AinElAbdZoneId,
+  ainElAbdToWgs84,
+  detectAinElAbdZone,
+  formatDms,
+  wgs84ToAinElAbd,
+} from '../utils/coordSystems';
+import { UniversalCoordConverter } from './UniversalCoordConverter';
 import { downloadTextFile, formatNumber, shareOrCopy } from '../utils/storage';
 import { ScreenHeader } from './UiPrimitives';
 
@@ -59,7 +69,7 @@ interface FixSample {
   acc: number;
 }
 
-type CoordSystem = 'utm' | 'etm';
+type CoordSystem = 'utm' | 'etm' | 'ain';
 
 function exportPointsToKmlWithFn(
   points: SurveyPoint[],
@@ -129,7 +139,7 @@ export function GpsAndSdrSuiteScreen({
   onBack: () => void;
   onToast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
 }) {
-  const [tab, setTab] = useState<'gps' | 'sdr'>('gps');
+  const [tab, setTab] = useState<'gps' | 'convert' | 'sdr'>('gps');
 
   // High-accuracy GPS state
   const [watching, setWatching] = useState(false);
@@ -141,8 +151,10 @@ export function GpsAndSdrSuiteScreen({
   const [ptNote, setPtNote] = useState('');
   const [distA, setDistA] = useState('');
   const [distB, setDistB] = useState('');
-  const [gpsCoordSys, setGpsCoordSys] = useState<CoordSystem>('etm');
+  const [gpsCoordSys, setGpsCoordSys] = useState<CoordSystem>('ain');
   const [etmBeltChoice, setEtmBeltChoice] = useState<'auto' | EtmBeltId>('auto');
+  const [ainZoneChoice, setAinZoneChoice] = useState<'auto' | AinElAbdZoneId>('auto');
+  const [ainShift, setAinShift] = useState<AinElAbdShiftId>('saudi_1111');
   const watchIdRef = useRef<number | null>(null);
 
   // SDR Converter state
@@ -151,6 +163,7 @@ export function GpsAndSdrSuiteScreen({
   const [uploadWarnings, setUploadWarnings] = useState<string[]>([]);
   const [sdrCoordSys, setSdrCoordSys] = useState<CoordSystem>('utm');
   const [sdrEtmBelt, setSdrEtmBelt] = useState<EtmBeltId>('red');
+  const [sdrAinZone, setSdrAinZone] = useState<AinElAbdZoneId>(38);
   const [utmZone, setUtmZone] = useState(36);
   const [utmHemi, setUtmHemi] = useState<'N' | 'S'>('N');
   const [swapEN, setSwapEN] = useState(false);
@@ -243,8 +256,25 @@ export function GpsAndSdrSuiteScreen({
     return wgs84ToEtm(averaged.lat, averaged.lng, belt, averaged.alt ?? 0);
   }, [averaged, etmBeltChoice]);
 
+  const ain = useMemo(() => {
+    if (!averaged) return null;
+    const zone = ainZoneChoice === 'auto' ? detectAinElAbdZone(averaged.lng) : ainZoneChoice;
+    return wgs84ToAinElAbd(averaged.lat, averaged.lng, zone, ainShift);
+  }, [averaged, ainZoneChoice, ainShift]);
+
   const gpsAsSurveyPoints: SurveyPoint[] = useMemo(() => {
     return points.map((p) => {
+      if (gpsCoordSys === 'ain') {
+        const z = ainZoneChoice === 'auto' ? detectAinElAbdZone(p.lng) : ainZoneChoice;
+        const a = wgs84ToAinElAbd(p.lat, p.lng, z, ainShift);
+        return {
+          id: p.name,
+          n: a.northing,
+          e: a.easting,
+          z: p.alt ?? 0,
+          code: p.code,
+        };
+      }
       if (gpsCoordSys === 'etm') {
         const belt = etmBeltChoice === 'auto' ? detectEtmBelt(p.lng, p.lat) : etmBeltChoice;
         const c = wgs84ToEtm(p.lat, p.lng, belt, p.alt ?? 0);
@@ -265,7 +295,7 @@ export function GpsAndSdrSuiteScreen({
         code: p.code,
       };
     });
-  }, [points, gpsCoordSys, etmBeltChoice]);
+  }, [points, gpsCoordSys, etmBeltChoice, ainZoneChoice, ainShift]);
 
   const pairMeasurement = useMemo(() => {
     const a = points.find((p) => p.id === distA);
@@ -397,6 +427,9 @@ export function GpsAndSdrSuiteScreen({
           : sdrEtmBelt
         : sdrEtmBelt;
 
+    const activeAinZone: AinElAbdZoneId =
+      activeSys === 'ain' && ainZoneChoice !== 'auto' && tab === 'gps' ? ainZoneChoice : sdrAinZone;
+
     if (fmt === 'sdr') {
       const rep = exportPointsToSdr33WithReport(srcPts, baseName, sdrOptions);
       downloadTextFile(`${cleanFileBase}.sdr`, rep.content, 'text/plain;charset=ascii');
@@ -420,16 +453,20 @@ export function GpsAndSdrSuiteScreen({
       onToast(`تم تصدير ${srcPts.length} نقطة إلى AutoCAD DXF بنجاح!`, 'success');
     } else if (fmt === 'kml') {
       const kml =
-        activeSys === 'etm'
-          ? exportPointsToKmlWithFn(srcPts, (e, n) => etmToWgs84(e, n, activeBelt), `ETM ${ETM_BELTS[activeBelt].epsg}`)
-          : exportPointsToKml(srcPts, utmZone, utmHemi);
+        activeSys === 'ain'
+          ? exportPointsToKmlWithFn(srcPts, (e, n) => ainElAbdToWgs84(e, n, activeAinZone, ainShift), `Ain el Abd ${activeAinZone}N`)
+          : activeSys === 'etm'
+            ? exportPointsToKmlWithFn(srcPts, (e, n) => etmToWgs84(e, n, activeBelt), `ETM ${ETM_BELTS[activeBelt].epsg}`)
+            : exportPointsToKml(srcPts, utmZone, utmHemi);
       downloadTextFile(`${cleanFileBase}.kml`, kml, 'application/vnd.google-earth.kml+xml');
       onToast('تم تصدير ملف Google Earth KML بنجاح!', 'success');
     } else {
       const geo =
-        activeSys === 'etm'
-          ? exportPointsToGeoJsonWithFn(srcPts, (e, n) => etmToWgs84(e, n, activeBelt), ETM_BELTS[activeBelt].epsg)
-          : exportPointsToGeoJson(srcPts, utmZone, utmHemi);
+        activeSys === 'ain'
+          ? exportPointsToGeoJsonWithFn(srcPts, (e, n) => ainElAbdToWgs84(e, n, activeAinZone, ainShift), `EPSG:204${activeAinZone}`)
+          : activeSys === 'etm'
+            ? exportPointsToGeoJsonWithFn(srcPts, (e, n) => etmToWgs84(e, n, activeBelt), ETM_BELTS[activeBelt].epsg)
+            : exportPointsToGeoJson(srcPts, utmZone, utmHemi);
       downloadTextFile(`${cleanFileBase}.geojson`, geo, 'application/geo+json');
       onToast('تم تصدير ملف GeoJSON بنجاح!', 'success');
     }
@@ -467,31 +504,41 @@ export function GpsAndSdrSuiteScreen({
   return (
     <div className="animate-panel max-w-4xl mx-auto space-y-5">
       <ScreenHeader
-        title="GPS الدقيق ومحول SDR"
-        subtitle="رصد WGS84 / UTM / ETM (الأحمر والبنفسجي والأزرق) + تحويل SDR33/SDR20 بدون فقدان أي نقطة"
+        title="GPS ومحول الإحداثيات و SDR"
+        subtitle="رصد وتحويل حقيقي (عين العبد 1970 · ETM المصري · UTM · WGS84 · قطر ودبي) + SDR33/SDR20"
         onBack={onBack}
       />
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-3 gap-2">
         <button
           type="button"
           onClick={() => setTab('gps')}
-          className={`min-h-[46px] rounded-xl text-sm font-display font-bold flex items-center justify-center gap-2 cursor-pointer ${
+          className={`min-h-[46px] rounded-xl text-xs sm:text-sm font-display font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
             tab === 'gps' ? 'gold-btn' : 'gold-outline-btn'
           }`}
         >
-          <Crosshair className="w-4 h-4" />
-          <span>GPS (UTM / ETM)</span>
+          <Crosshair className="w-4 h-4 shrink-0" />
+          <span>GPS المباشر</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('convert')}
+          className={`min-h-[46px] rounded-xl text-xs sm:text-sm font-display font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
+            tab === 'convert' ? 'gold-btn' : 'gold-outline-btn'
+          }`}
+        >
+          <Globe className="w-4 h-4 shrink-0" />
+          <span>تحويل الإحداثيات</span>
         </button>
         <button
           type="button"
           onClick={() => setTab('sdr')}
-          className={`min-h-[46px] rounded-xl text-sm font-display font-bold flex items-center justify-center gap-2 cursor-pointer ${
+          className={`min-h-[46px] rounded-xl text-xs sm:text-sm font-display font-bold flex items-center justify-center gap-1.5 cursor-pointer ${
             tab === 'sdr' ? 'gold-btn' : 'gold-outline-btn'
           }`}
         >
-          <ArrowLeftRight className="w-4 h-4" />
-          <span>محول SDR (Lazy Converter)</span>
+          <ArrowLeftRight className="w-4 h-4 shrink-0" />
+          <span>محول SDR</span>
         </button>
       </div>
 
@@ -526,13 +573,15 @@ export function GpsAndSdrSuiteScreen({
                     onClick={async () => {
                       const txt = [
                         `WGS84: ${averaged.lat.toFixed(7)}, ${averaged.lng.toFixed(7)}`,
+                        `DMS: ${formatDms(averaged.lat, true)}, ${formatDms(averaged.lng, false)}`,
+                        ain ? `Ain el Abd 1970 (Zone ${ain.zone}N / ${ain.epsg}): E=${ain.easting.toFixed(3)} N=${ain.northing.toFixed(3)}` : '',
                         `UTM: Zone ${utm?.zone}${utm?.hemisphere} E=${utm?.easting.toFixed(3)} N=${utm?.northing.toFixed(3)}`,
                         etm ? `ETM (${etm.beltNameAr} / ${etm.epsg}): E=${etm.easting.toFixed(3)} N=${etm.northing.toFixed(3)}` : '',
                       ]
                         .filter(Boolean)
                         .join('\n');
                       await shareOrCopy('إحداثيات GPS دقيقة', txt);
-                      onToast('تم نسخ WGS84 و UTM و ETM.', 'success');
+                      onToast('تم نسخ WGS84 وعين العبد و ETM و UTM.', 'success');
                     }}
                     className="gold-outline-btn min-h-[42px] px-3 rounded-lg text-xs flex items-center gap-1 cursor-pointer"
                   >
@@ -554,9 +603,18 @@ export function GpsAndSdrSuiteScreen({
 
             {err && <p className="text-xs text-red-300 bg-red-950/30 border border-red-500/30 rounded-xl p-3">{err}</p>}
 
-            {/* Coordinate System Selector (UTM / ETM Egypt 1907) */}
-            <div className="rounded-xl bg-[#0d0a06] border border-[#e2b859]/25 p-3 flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2">
+            {/* Coordinate System Selector (Ain el Abd 1970 / ETM Egypt 1907 / UTM) */}
+            <div className="rounded-xl bg-[#0d0a06] border border-[#e2b859]/25 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGpsCoordSys('ain')}
+                  className={`h-8 px-3 rounded-lg text-xs font-display font-bold cursor-pointer ${
+                    gpsCoordSys === 'ain' ? 'bg-[#e2b859] text-[#140f05]' : 'bg-[#17130c] text-[#e8d9b5] border border-[#e2b859]/25'
+                  }`}
+                >
+                  عين العبد 1970 (السعودية والخليج)
+                </button>
                 <button
                   type="button"
                   onClick={() => setGpsCoordSys('etm')}
@@ -576,20 +634,48 @@ export function GpsAndSdrSuiteScreen({
                   UTM العالمي (WGS84)
                 </button>
               </div>
-              <label className="flex items-center gap-2 text-xs text-[#cbb88c]">
-                <span>حزام ETM:</span>
-                <select
-                  value={etmBeltChoice}
-                  onChange={(e) => setEtmBeltChoice(e.target.value as 'auto' | EtmBeltId)}
-                  className="surface-input h-8 rounded-lg px-2 text-xs"
-                >
-                  <option value="auto">تلقائي حسب الموقع</option>
-                  <option value="red">الأحمر Red (31°E · 22992)</option>
-                  <option value="purple">البنفسجي Purple (27°E · 22993)</option>
-                  <option value="blue">الأزرق Blue (35°E · 22991)</option>
-                  <option value="ext_purple">بنفسجي ممتد (22994)</option>
-                </select>
-              </label>
+              <div className="flex flex-wrap items-center gap-3 text-xs text-[#cbb88c]">
+                <label className="flex items-center gap-1.5">
+                  <span>نطاق عين العبد:</span>
+                  <select
+                    value={ainZoneChoice}
+                    onChange={(e) => setAinZoneChoice(e.target.value === 'auto' ? 'auto' : (Number(e.target.value) as AinElAbdZoneId))}
+                    className="surface-input h-8 rounded-lg px-2 text-xs"
+                  >
+                    <option value="auto">تلقائي حسب الموقع</option>
+                    <option value={36}>36N (غرب 36°E · 20436)</option>
+                    <option value={37}>37N (جدة/مكة/المدينة · 20437)</option>
+                    <option value={38}>38N (الرياض/الكويت · 20438)</option>
+                    <option value={39}>39N (الدمام/البحرين · 20439)</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <span>المعامل:</span>
+                  <select
+                    value={ainShift}
+                    onChange={(e) => setAinShift(e.target.value as AinElAbdShiftId)}
+                    className="surface-input h-8 rounded-lg px-2 text-xs"
+                  >
+                    {Object.values(AIN_EL_ABD_SHIFTS).map((s) => (
+                      <option key={s.id} value={s.id}>{s.epsg} ({s.id === 'saudi_1111' ? 'السعودية/الخليج' : 'البحرين'})</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <span>حزام ETM:</span>
+                  <select
+                    value={etmBeltChoice}
+                    onChange={(e) => setEtmBeltChoice(e.target.value as 'auto' | EtmBeltId)}
+                    className="surface-input h-8 rounded-lg px-2 text-xs"
+                  >
+                    <option value="auto">تلقائي حسب الموقع</option>
+                    <option value="red">الأحمر Red (31°E · 22992)</option>
+                    <option value="purple">البنفسجي Purple (27°E · 22993)</option>
+                    <option value="blue">الأزرق Blue (35°E · 22991)</option>
+                    <option value="ext_purple">بنفسجي ممتد (22994)</option>
+                  </select>
+                </label>
+              </div>
             </div>
 
             {/* Precision metrics WGS84 */}
@@ -620,14 +706,48 @@ export function GpsAndSdrSuiteScreen({
               </div>
             </div>
 
+            {/* Ain el Abd 1970 readout */}
+            {ain && (
+              <div className="rounded-xl bg-gradient-to-l from-[#1c1508] to-[#0d0a06] border border-[#e2b859]/45 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-display font-bold text-[#fae8b2]">
+                    نظام عين العبد 1970 — {ain.labelAr}
+                  </span>
+                  <span className="font-mono text-[#7dd3fc]" dir="ltr">
+                    {ain.epsg} · {ain.shiftEpsg} · International 1924
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-center">
+                  <div className="rounded-lg bg-black/40 border border-[#e2b859]/25 p-2.5">
+                    <p className="text-[11px] text-[#bfb191]">Ain el Abd Easting (E)</p>
+                    <p className="font-mono font-bold text-base text-[#fae8b2] tabular-nums" dir="ltr">
+                      {ain.easting.toFixed(3)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-black/40 border border-[#e2b859]/25 p-2.5">
+                    <p className="text-[11px] text-[#bfb191]">Ain el Abd Northing (N)</p>
+                    <p className="font-mono font-bold text-base text-[#fae8b2] tabular-nums" dir="ltr">
+                      {ain.northing.toFixed(3)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-black/40 border border-[#e2b859]/20 p-2.5 col-span-2 sm:col-span-1">
+                    <p className="text-[11px] text-[#bfb191]">Zone / المعامل</p>
+                    <p className="font-mono font-bold text-sm text-[#e2b859] mt-1" dir="ltr">
+                      {ain.zone}N · {ain.shiftEpsg}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* ETM Egypt 1907 readout */}
             {etm && (
-              <div className="rounded-xl bg-gradient-to-l from-[#1a1409] to-[#0f0c07] border border-[#e2b859]/40 p-3.5 space-y-2">
+              <div className="rounded-xl bg-gradient-to-l from-[#1a1409] to-[#0f0c07] border border-[#e2b859]/35 p-3.5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <span className="font-display font-bold text-[#fae8b2]">
                     نظام ETM المصري — {etm.beltNameAr}
                   </span>
-                  <span className="font-mono text-[#7dd3fc]" dir="ltr">{etm.epsg} · Egypt 1907 / Helmert 1906</span>
+                  <span className="font-mono text-[#7dd3fc]" dir="ltr">{etm.epsg} · {etm.shiftEpsg} · Helmert 1906</span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-center">
                   <div className="rounded-lg bg-black/40 border border-[#e2b859]/20 p-2.5">
@@ -695,7 +815,7 @@ export function GpsAndSdrSuiteScreen({
           {/* Saved points + Export to ALL formats (UTM or ETM!) */}
           <div className="gold-card rounded-2xl p-5 space-y-4">
             <h2 className="font-display font-bold text-base text-[#f3d78a]">
-              النقاط المسجلة ({points.length}) — تصدير بنظام {gpsCoordSys === 'etm' ? 'ETM المصري' : 'UTM العالمي'}
+              النقاط المسجلة ({points.length}) — تصدير بنظام {gpsCoordSys === 'ain' ? 'عين العبد 1970' : gpsCoordSys === 'etm' ? 'ETM المصري' : 'UTM العالمي'}
             </h2>
 
             {points.length > 0 && (
@@ -743,6 +863,8 @@ export function GpsAndSdrSuiteScreen({
               <div className="divide-y divide-[#e2b859]/12">
                 {points.map((p) => {
                   const u = wgs84ToUtm(p.lat, p.lng);
+                  const az = ainZoneChoice === 'auto' ? detectAinElAbdZone(p.lng) : ainZoneChoice;
+                  const aa = wgs84ToAinElAbd(p.lat, p.lng, az, ainShift);
                   const b = etmBeltChoice === 'auto' ? detectEtmBelt(p.lng, p.lat) : etmBeltChoice;
                   const et = wgs84ToEtm(p.lat, p.lng, b, p.alt ?? 0);
                   return (
@@ -751,11 +873,14 @@ export function GpsAndSdrSuiteScreen({
                         <p className="font-display font-bold text-sm text-[#faf4e6]">
                           {p.name} <span className="text-xs font-mono text-[#e2b859]">({p.code})</span>
                         </p>
-                        <p className="font-mono text-[11px] text-[#bfb191] tabular-nums" dir="ltr">
-                          UTM {u.zone}{u.hemisphere}: E {u.easting.toFixed(2)} · N {u.northing.toFixed(2)}
-                        </p>
                         <p className="font-mono text-[11px] text-[#fae8b2] tabular-nums" dir="ltr">
-                          ETM ({ETM_BELTS[et.belt].shortName}): E {et.easting.toFixed(2)} · N {et.northing.toFixed(2)}
+                          Ain el Abd ({aa.zone}N): E {aa.easting.toFixed(3)} · N {aa.northing.toFixed(3)}
+                        </p>
+                        <p className="font-mono text-[11px] text-[#e8d9b5] tabular-nums" dir="ltr">
+                          ETM ({ETM_BELTS[et.belt].shortName}): E {et.easting.toFixed(3)} · N {et.northing.toFixed(3)}
+                        </p>
+                        <p className="font-mono text-[11px] text-[#bfb191] tabular-nums" dir="ltr">
+                          UTM {u.zone}{u.hemisphere}: E {u.easting.toFixed(3)} · N {u.northing.toFixed(3)}
                         </p>
                       </div>
                       <button
@@ -773,6 +898,15 @@ export function GpsAndSdrSuiteScreen({
             )}
           </div>
         </div>
+      )}
+
+      {tab === 'convert' && (
+        <UniversalCoordConverter
+          latestGps={averaged}
+          onSavePoint={onAddPoint}
+          onOpenDxfInStudio={onOpenDxfInStudio}
+          onToast={onToast}
+        />
       )}
 
       {tab === 'sdr' && (
@@ -862,6 +996,7 @@ export function GpsAndSdrSuiteScreen({
                   className="surface-input w-full min-h-[40px] rounded-lg px-2 text-xs"
                 >
                   <option value="utm">UTM (WGS84)</option>
+                  <option value="ain">عين العبد 1970</option>
                   <option value="etm">ETM (مصر 1907)</option>
                 </select>
               </label>
@@ -892,6 +1027,20 @@ export function GpsAndSdrSuiteScreen({
                     </select>
                   </label>
                 </>
+              ) : sdrCoordSys === 'ain' ? (
+                <label className="block col-span-2">
+                  <span className="text-[11px] text-[#bfb191] block mb-1">نطاق عين العبد 1970 (International 1924)</span>
+                  <select
+                    value={sdrAinZone}
+                    onChange={(e) => setSdrAinZone(Number(e.target.value) as AinElAbdZoneId)}
+                    className="surface-input w-full min-h-[40px] rounded-lg px-2 text-xs"
+                  >
+                    <option value={36}>Zone 36N (غرب 36°E · EPSG:20436)</option>
+                    <option value={37}>Zone 37N (جدة/مكة/المدينة · EPSG:20437)</option>
+                    <option value={38}>Zone 38N (الرياض/الكويت · EPSG:20438)</option>
+                    <option value={39}>Zone 39N (الدمام/البحرين · EPSG:20439)</option>
+                  </select>
+                </label>
               ) : (
                 <label className="block col-span-2">
                   <span className="text-[11px] text-[#bfb191] block mb-1">حزام ETM المصري</span>
@@ -1176,9 +1325,11 @@ export function GpsAndSdrSuiteScreen({
               <tbody className="divide-y divide-[#e2b859]/12">
                 {normalizedSdrPoints.map((p, idx) => {
                   const ll =
-                    sdrCoordSys === 'etm'
-                      ? etmToWgs84(p.e, p.n, sdrEtmBelt)
-                      : utmToWgs84(p.e, p.n, utmZone, utmHemi);
+                    sdrCoordSys === 'ain'
+                      ? ainElAbdToWgs84(p.e, p.n, sdrAinZone, ainShift)
+                      : sdrCoordSys === 'etm'
+                        ? etmToWgs84(p.e, p.n, sdrEtmBelt)
+                        : utmToWgs84(p.e, p.n, utmZone, utmHemi);
                   return (
                     <tr key={`${p.id}-${idx}`}>
                       <td className="p-2.5 text-[#96896d]">{idx + 1}</td>
