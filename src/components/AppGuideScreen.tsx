@@ -48,6 +48,10 @@ export function AppGuideScreen({
   const [tab, setTab] = useState<'tools' | 'updates'>('tools');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'الكل' | 'تحديثات جديدة' | GuideCategory>('الكل');
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+
+  const toggleDetails = (id: string) =>
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
 
   useEffect(() => {
     markGuideVersionSeen();
@@ -256,26 +260,18 @@ export function AppGuideScreen({
                   </div>
 
                   {/* What it does */}
-                  <p className="text-sm text-[#f5ecd7] leading-relaxed">{tool.description}</p>
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-display font-bold text-[#e2b859]">بتعمل إيه؟</p>
+                    <p className="text-sm text-[#f5ecd7] leading-relaxed">{tool.description}</p>
+                  </div>
 
-                  {/* Update Note */}
-                  {tool.updateNote && (
-                    <div className="rounded-xl bg-[#1a1409] border border-[#e2b859]/35 p-3 text-xs text-[#fae8b2] flex items-start gap-2">
-                      <Sparkles className="w-4 h-4 text-[#e2b859] shrink-0 mt-0.5" />
-                      <div>
-                        <span className="font-display font-bold">آخر تحديث{tool.lastUpdated ? ` (${tool.lastUpdated})` : ''}: </span>
-                        <span className="text-[#e8d9b5]">{tool.updateNote}</span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* How To Use — ALWAYS visible, numbered steps */}
-                  <div className="rounded-xl bg-[#0a0805] border border-[#e2b859]/25 p-3.5 space-y-2.5">
+                  {/* How To Use — ALWAYS visible, super simple numbered steps */}
+                  <div className="rounded-xl bg-[#0a0805] border border-[#e2b859]/25 p-3.5 space-y-2">
                     <h3 className="text-xs font-display font-bold text-[#e2b859] flex items-center gap-1.5">
                       <ListOrdered className="w-4 h-4" />
-                      <span>طريقة التشغيل خطوة بخطوة</span>
+                      <span>تشغلها إزاي؟</span>
                     </h3>
-                    <ol className="space-y-2">
+                    <ol className="space-y-1.5">
                       {tool.howToUse.map((step, idx) => (
                         <li key={idx} className="flex items-start gap-2.5 text-xs sm:text-sm text-[#f5ecd7] leading-relaxed">
                           <span className="w-5 h-5 rounded-full bg-[#e2b859] text-[#140f05] font-mono font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
@@ -287,17 +283,37 @@ export function AppGuideScreen({
                     </ol>
                   </div>
 
-                  {/* Key Features */}
-                  <div className="space-y-1.5">
-                    <h3 className="text-xs font-display font-bold text-[#cbb88c]">أهم المميزات:</h3>
-                    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {tool.features.map((feat, idx) => (
-                        <li key={idx} className="flex items-start gap-2 text-xs text-[#e8d9b5] leading-relaxed">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#e2b859] shrink-0 mt-0.5" />
-                          <span>{feat}</span>
-                        </li>
-                      ))}
-                    </ul>
+                  {/* Collapsible extra features & update note */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => toggleDetails(tool.id)}
+                      className="text-xs font-display font-bold text-[#cbb88c] hover:text-[#fae8b2] cursor-pointer underline underline-offset-4"
+                    >
+                      {expandedIds[tool.id] ? 'إخفاء التفاصيل الإضافية' : 'شوف المميزات والتفاصيل'}
+                    </button>
+
+                    {expandedIds[tool.id] && (
+                      <div className="mt-3 space-y-3">
+                        {tool.updateNote && (
+                          <div className="rounded-xl bg-[#1a1409] border border-[#e2b859]/35 p-3 text-xs text-[#fae8b2] flex items-start gap-2">
+                            <Sparkles className="w-4 h-4 text-[#e2b859] shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-display font-bold">آخر تحديث{tool.lastUpdated ? ` (${tool.lastUpdated})` : ''}: </span>
+                              <span className="text-[#e8d9b5]">{tool.updateNote}</span>
+                            </div>
+                          </div>
+                        )}
+                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {tool.features.map((feat, idx) => (
+                            <li key={idx} className="flex items-start gap-2 text-xs text-[#e8d9b5] leading-relaxed">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[#e2b859] shrink-0 mt-0.5" />
+                              <span>{feat}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                 </article>
               ))}

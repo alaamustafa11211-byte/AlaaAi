@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Search,
   BookOpen,
-  Compass,
   Radio,
   Ruler,
   Crosshair,
@@ -13,326 +12,237 @@ import {
   ChevronDown,
   ChevronUp,
   Layers,
+  Wrench,
+  Lightbulb,
+  Sparkles,
+  ArrowDownLeft,
+  ScanLine,
+  MonitorSmartphone,
+  Award,
+  MessageSquare,
+  ClipboardCheck,
+  Target,
 } from 'lucide-react';
 import { ScreenHeader } from './UiPrimitives';
+import {
+  DEVICE_CATEGORIES,
+  DeviceCategoryId,
+  JOB_MATCHER,
+  SIMPLE_DEVICE_GUIDES,
+  SimpleDeviceGuide,
+} from '../data/simpleSurveyGuide';
+import { DEVICE_FIELD_LESSONS } from '../data/surveyDeviceLessons';
 
-type LibCategory = 'all' | 'total' | 'gps' | 'level' | 'theodolite' | 'laser' | 'drone' | 'math';
+type InnerTab = 'brands' | 'pages' | 'howto';
 
-interface GuideCard {
-  id: string;
-  cat: Exclude<LibCategory, 'all'>;
-  device: string;
-  title: string;
-  summary: string;
-  badge: string;
-  brands?: string;
-  steps: string[];
-  formulas?: Array<{ label: string; eq: string }>;
-  tips: string[];
-  errors?: string[];
+function getCategoryIcon(cat: DeviceCategoryId): React.ReactNode {
+  switch (cat) {
+    case 'total':
+      return <Crosshair className="w-3.5 h-3.5" />;
+    case 'gps':
+      return <Radio className="w-3.5 h-3.5" />;
+    case 'level':
+      return <Ruler className="w-3.5 h-3.5" />;
+    case 'scanstation':
+      return <ScanLine className="w-3.5 h-3.5" />;
+    case 'laser':
+      return <Layers className="w-3.5 h-3.5" />;
+    case 'drone':
+      return <Plane className="w-3.5 h-3.5" />;
+    case 'tools':
+      return <Wrench className="w-3.5 h-3.5" />;
+    case 'math':
+      return <Calculator className="w-3.5 h-3.5" />;
+    default:
+      return <BookOpen className="w-3.5 h-3.5" />;
+  }
 }
 
-const SURVEY_GUIDES: GuideCard[] = [
-  {
-    id: 'ts-setup',
-    cat: 'total',
-    device: 'Total Station',
-    title: 'ضبط وتسامت التوتال ستيشن (Setup & Leveling)',
-    summary: 'الطريقة الصحيحة لتنصيب الجهاز فوق النقطة المساحية وضبط التسامت والأفقية بدقة مليمترية.',
-    badge: 'أساسي · ميداني',
-    brands: 'Sokkia · Leica · Topcon · Trimble · Ruide',
-    steps: [
-      'افتح أرجل الحامل الثلاثي (Tripod) فوق النقطة المساحية على ارتفاع مريح للصدر وتأكد من ثبات القاعدة تماماً بالأرض.',
-      'ثبت الجهاز جيداً بمسمار التثبيت المركزي (Central Screw) وانظر من منظار التسامت (Optical / Laser Plummet).',
-      'حرك أرجل الحامل للداخل أو للخارج حتى يقع مركز النقطة الأرضية بالضبط في دائرة التسامت (دقة الضبط التقريبي).',
-      'اضبط الفقاعة الدائرية (Circular Bubble) بتقصير أو إطالة أرجل الحامل فقط — لا تستخدم مسامير التسوية في هذه المرحلة.',
-      'اضبط الفقاعة الطولية / الإلكترونية (Plate Level) بوضع الجهاز موازياً لمسمارين وتدويرهما للداخل أو الخارج معاً، ثم در 90° واضبط المسمار الثالث.',
-      'راجع نقطة التسامت مرة أخرى؛ إذا انحرفت فحرك الجهاز أفقياً بحرص فوق رأس الحامل ثم أعد ضبط الفقاعة الطولية.',
-      'أدخل درجة الحرارة والضغط الجوي وثابت العاكس (Prism Constant: غالباً 0 أو -30mm أو -34.4mm حسب نوع العاكس) قبل بدء الرفع.',
-    ],
-    tips: [
-      'في الأجهزة الحديثة (Leica / Sokkia FX) تحقق من شاشتي X و Y حتى تكون القراءة أقل من ±5 ثواني قوسية.',
-      'لا تلمس أرجل الحامل أو تضغط عليها بيدك أثناء الرصد لتجنب ضياع الربط.',
-    ],
-    errors: [
-      'خطأ ثابت العاكس (Prism Constant): يسبب فرق مسافة ثابت 30مم أو 34.4مم في كل النقاط!',
-      'إدخال ارتفاع الجهاز (HI) أو ارتفاع العاكس (HR) خطأ: يرحل جميع المناسيب Z بنفس المقدار.',
-    ],
-  },
-  {
-    id: 'ts-resection',
-    cat: 'total',
-    device: 'Total Station',
-    title: 'الربط بالربط الخلفي والتقاطع العكسي (Backsight & Resection)',
-    summary: 'الفرق بين الربط من نقطة معلومة (Occupied/Backsight) والربط الحر بنقطتين أو ثلاث (Resection / Free Station).',
-    badge: 'احترافي · دقة',
-    brands: 'Sokkia · Leica · Topcon',
-    steps: [
-      'في الربط العادي (Occupied + Backsight): أدخل إحداثيات نقطة الوقوف (E, N, Z) وارتفاع الجهاز (HI).',
-      'أدخل إحداثيات نقطة الربط الخلفية (BS) وارتفاع العاكس، ثم وجّه على مركز العاكس واضغط REC / YES وراجع فرق المسافة (dHD).',
-      'لا تبدأ العمل أبداً قبل التأكد من أن فرق المسافة والمنسوب (Check BS) ضمن السماحية (غالباً ≤ 5 مم).',
-      'في التوقيع بالتقاطع العكسي (Resection / Free Station): انصب الجهاز في مكان كاشف للعمل بدون الحاجة لنقطة معلومة تحته.',
-      'ارصد نقطتين معلومتين على الأقل (والأفضل 3 نقاط بزاوية تقاطع قريبة من 60° إلى 120° لتقليل الخطأ الهندسي).',
-      'راجع قيم الخطأ (Residuals: dE, dN, dZ) قبل الضغط على Set / Calculate لحفظ إحداثيات نقطة الوقوف الجديدة.',
-    ],
-    formulas: [
-      { label: 'تحقق المسافة الأفقية', eq: 'HD = √((E₂ - E₁)² + (N₂ - N₁)²)' },
-      { label: 'حساب الانحراف (Azimuth)', eq: 'Az = atan2(E₂ - E₁, N₂ - N₁)' },
-      { label: 'منسوب الهدف', eq: 'Z_pt = Z_inst + HI + VD - HR' },
-    ],
-    tips: [
-      'تجنب أن تكون نقطتا الـ Resection على خط واحد مع الجهاز أو بزاوية حادة أقل من 30° أو منفرجة فوق 150°.',
-      'دائماً ارصد نقطة ثالثة للتحقق (Check Point) بعد كل ربط لتضمن دقة المشروع.',
-    ],
-    errors: [
-      'تبادل الـ East (E) والـ North (N) عند إدخال النقاط يقلب المحاور ويعطي فرق مسافات كبيراً.',
-      'عدم تطابق ارتفاع العاكس (HR) عند رصد النقطة الخلفية.',
-    ],
-  },
-  {
-    id: 'ts-stakeout',
-    cat: 'total',
-    device: 'Total Station',
-    title: 'التوقيع المساحي والرفع وتصدير SDR (Stakeout & Topo)',
-    summary: 'خطوات توقيع القواعد والمحاور والخوازيق، والرفع المساحي وتصدير الملفات بصيغة SDR33 / CSV.',
-    badge: 'تنفيذ · توقيع',
-    brands: 'Sokkia SDR · Leica GSI · Topcon',
-    steps: [
-      'بعد إتمام الربط والتحقق، اختر قائمة S-O (Stakeout) أو SO Data من شاشة الجهاز.',
-      'اختر النقطة المطلوب توقيعها (أو أدخل E, N, Z يدوياً).',
-      'وجّه الجهاز أفقياً حتى تصل قيمة الزاوية dHA إلى 0°00′00″ ثم اربط حركة الجهاز الأفقية.',
-      'وجّه حامل العاكس على نفس الخط وأرصد؛ اقرأ dHD: إذا كانت موجبة (+) يتحرك للخارج/للأمام، وإذا سالبة (-) يقترب من الجهاز.',
-      'استمر حتى تصل إلى dHD ≤ ±2 مم ودق المسمار أو الخابور وأكد بـ Check.',
-      'للرفع الطبوغرافي: ادخل Topo / Coord → Observe وسجّل النقطة مع الكود الصحيح (مثل: RD طريق، BL مبنى، MH غرفة تفتيش، BM روبير).',
-      'لتصدير الملف: Memory / Job → Output → اختر صيغة SDR33 أو CSV/TXT → يمكنك فتح الملف مباشرة في محول GPS/SDR داخل هذا التطبيق.',
-    ],
-    tips: [
-      'فعّل وضع التتبع السريع (Tracking) لتوجيه حامل العاكس بسرعة، ثم اضغط Fine Measure للدقة النهائية عند التثبيت.',
-      'استخدم أكواد موحدة في كل المشروع لتسهيل رسم المخططات تلقائياً في الأوتوكاد و Civil 3D.',
-    ],
-  },
-  {
-    id: 'ts-traverse',
-    cat: 'total',
-    device: 'Total Station',
-    title: 'المضلع المساحي (Traverse) وحساب خطأ القفل',
-    summary: 'إنشاء شبكة ثوابت مساحية مغلقة أو موصلة وحساب خطأ القفل الزاوي والخطي وتصحيحه بطريقة Bowditch.',
-    badge: 'شبكات ثوابت',
-    brands: 'جميع أجهزة التوتال ستيشن',
-    steps: [
-      'ابدأ من نقطتي ربط معلومتين (A, B) وانتقل متسلسلاً عبر نقاط المضلع (P1, P2, P3…) حتى تعود للنقطة (A) في المضلع المغلق.',
-      'في كل نقطة خذ قراءة في الوجه الأيسر (FL) والوجه الأيمن (FR) ثم احسب المتوسط لإزالة أخطاء المحاور.',
-      'احسب خطأ القفل الزاوي وقارنه بالسماحية (مثلاً ±20″ × √n أو ±10″ × √n للأعمال الدقيقة).',
-      'احسب المركبات ΔE و ΔN لكل ضلع ومجموع الخطأ الخطي fE و fN.',
-      'إذا كانت الدقة النسبية أفضل من 1:10000، وزّع التصحيح على كل ضلع بنسبة طوله إلى محيط المضلع (Bowditch Rule).',
-    ],
-    formulas: [
-      { label: 'خطأ القفل الخطي', eq: 'e = √((ΣΔE)² + (ΣΔN)²)' },
-      { label: 'الدقة النسبية', eq: 'Precision = e / ΣL (يفضل ≤ 1:10000)' },
-      { label: 'تصحيح Bowditch', eq: 'cEᵢ = -(Lᵢ / ΣL) × ΣΔE' },
-    ],
-    tips: [
-      'استخدم نفس العاكس والحامل الثلاثي (Traversing Kit) للحصول على أعلى دقة ممكنة.',
-    ],
-  },
-  {
-    id: 'gps-rtk',
-    cat: 'gps',
-    device: 'GPS RTK / GNSS',
-    title: 'العمل بجهاز GPS RTK (القاعدة والروفر و NTRIP)',
-    summary: 'ضبط نظام الإحداثيات WGS84/UTM وربط القاعدة (Base) والروفر (Rover) والوصول لحالة Fixed بدقة سنتيمترية.',
-    badge: 'أقمار صناعية',
-    brands: 'Trimble · Leica GS · Sokkia GCX · CHCNAV · South · Stonex · Hi-Target',
-    steps: [
-      'انصب القاعدة (Base) في مكان مكشوف تماماً للسماء بعيداً عن الأشجار والمباني العالية وأسلاك الضغط العالي.',
-      'قِس ارتفاع الانتينا بدقة (Slant Height أو Vertical Height) وتأكد من اختيار نفس نمط القياس داخل الكنترولر.',
-      'أنشئ مشروعاً جديداً واضبط نظام الإحداثيات المحلي (مثل UTM Zone 36N للـ مصر، 37N/38N/39N للسعودية والخليج، WGS84).',
-      'أوصل القاعدة بالراديو الداخلي/الخارجي (UHF) أو عبر الإنترنت (NTRIP/CORS) واستقبل التصحيحات على الروفر.',
-      'تأكد من تحول حالة الروفر من Single → DGPS → Float إلى FIXED قبل رفع أو توقيع أي نقطة.',
-      'تحقق من أن الدقة الرأسية والأفقية (HRMS / VRMS) أقل من 0.02م - 0.03م، وأن قيمة PDOP أقل من 3.0.',
-      'قم بعمل Localization / Site Calibration إذا كان للمشروع نقاط ثوابت محلية سابقة.',
-    ],
-    formulas: [
-      { label: 'التحقق من زون UTM', eq: 'Zone = floor((Lon + 180) / 6) + 1' },
-      { label: 'حساب عامل القياس التقريبي', eq: 'CSF = CSF_proj × (R / (R + h))' },
-    ],
-    tips: [
-      'في العمل داخل المدن أو قرب الأسوار خذ متوسط قراءتين بعكس اتجاه العصا (Tilt Compensation off) للتحقق.',
-      'لا تعتمد على نقاط Float أبداً في توقيع الخرسانة أو المحاور.',
-    ],
-    errors: [
-      'اختيار UTM Zone خاطئ أو Ellipsoid خاطئ يرحل المشروع عشرات الكيلومترات أو عشرات الأمتار!',
-      'عدم تفعيل نموذج الجيويد (EGM96 / EGM2008) يعطي فرقاً كبيراً بين المنسوب الإهليلجي والمساحي.',
-    ],
-  },
-  {
-    id: 'level-basics',
-    cat: 'level',
-    device: 'Auto Level',
-    title: 'ميزان القامة والميزانية الطولية والشبكية (HI & Rise/Fall)',
-    summary: 'استخدام ميزان القامة الأوتوماتيكي لتعيين المناسيب، تنفيذ الصب والتسويات، وحساب الميزانية بدون أخطاء.',
-    badge: 'أساسي · مناسيب',
-    brands: 'Sokkia B40A · Leica NA720 · Bosch · Topcon AT-B',
-    steps: [
-      'افتح الحامل واضبط الفقاعة الدائرية باستخدام مسامير التسوية الثلاثة حتى تستقر بالمنتصف تماماً.',
-      'تأكد من وضوح الشعيرات (Crosshair Focus) أولاً ثم اضبط وضوح القامة (Objective Focus) لإزالة خطأ Parallax.',
-      'وجّه على نقطة الروبير المعلوم منسوبها (BM) وخذ قراءة المؤخرة (BS - Backsight).',
-      'احسب منسوب سطح الميزان: HI = منسوب الروبير + قراءة المؤخرة (BS).',
-      'خذ القراءات المتوسطة (IS) أو المقدمة (FS) على النقاط المطلوبة واطرحها من HI للحصول على منسوب كل نقطة.',
-      'عند تغيير وضع الجهاز خذ قراءة FS على نقطة دوران ثابتة (CP)، انقل الجهاز وخذ BS على نفس النقطة لحساب HI الجديد.',
-      'لا تنسَ تحقيق الميزانية في النهاية بالعودة للروبير الأصلي ومقارنة خطأ القفل بالسماحية (±12√K مم للميزانية العادية).',
-    ],
-    formulas: [
-      { label: 'منسوب سطح الميزان', eq: 'HI = BM + BS' },
-      { label: 'منسوب أي نقطة', eq: 'RL = HI - IS (أو FS)' },
-      { label: 'التحقيق الحسابي', eq: 'ΣBS - ΣFS = Last RL - First RL' },
-      { label: 'القراءة المطلوبة لتوقيع منسوب', eq: 'Target Reading = HI - Design RL' },
-    ],
-    tips: [
-      'اجعل مسافة المؤخرة مساوية تقريباً لمسافة المقدمة لتلاشي خطأ كروية الأرض وانحناء المحور البصري.',
-      'امسك القامة عمودياً تماماً (استخدم فقاعة القامة) لأن ميلها يعطي قراءة أكبر من الحقيقية.',
-    ],
-  },
-  {
-    id: 'theodolite-guide',
-    cat: 'theodolite',
-    device: 'Digital Theodolite',
-    title: 'الثيودوليت الرقمي وضبط الرأسية والمحاور',
-    summary: 'قياس الزوايا الأفقية والرأسية، نقل المحاور، وضبط رأسية الأعمدة والأبراج بدقة عالية.',
-    badge: 'زوايا ومحاور',
-    brands: 'Sokkia DT · Topcon DT · Leica Builder',
-    steps: [
-      'انصب الجهاز فوق النقطة المرجعية واضبط التسامت والأفقية كما في التوتال ستيشن.',
-      'اضبط الصفر الأفقي (0°SET) نحو نقطة التوجيه الأولى لتصفير الزاوية الأفقية.',
-      'لف الجهاز أفقياً للهدف الثاني واقرأ الزاوية HZ بدقة، ويمكنك استخدام R/L لتبديل اتجاه الزيادة.',
-      'لضبط رأسية عمود: قف بعيداً بمسافة لا تقل عن ارتفاع العمود، صفّر الزاوية على أسفل العمود ثم ارفع المنظار لأعلاه وشاهد الانحراف.',
-      'لقياس المسافة بالثيودوليت (Stadia) اقرأ الشعرة العليا (U) والسفلى (L) واضرب الفرق في ثابت الجهاز (100).',
-    ],
-    formulas: [
-      { label: 'حساب المسافة بالشعيرات (Stadia)', eq: 'D = 100 × (U - L) × cos²(V)' },
-      { label: 'الفرق الرأسي بالشعيرات', eq: 'ΔH = 50 × (U - L) × sin(2V)' },
-    ],
-    tips: [
-      'لا تضغط على زر Hold إلا عند الرغبة في تثبيت الزاوية ونقلها لاتجاه آخر.',
-    ],
-  },
-  {
-    id: 'laser-meter',
-    cat: 'laser',
-    device: 'Laser Distance Meter',
-    title: 'الميزان الليزري ومتر الليزر (Disto / Cross Laser)',
-    summary: 'أسرع طرق قياس الأطوال والمساحات والأحجام والارتفاعات غير المباشرة بنظرية فيثاغورس داخل الموقع.',
-    badge: 'سريع · تشطيبات',
-    brands: 'Leica Disto · Bosch GLM · Hilti',
-    steps: [
-      'تأكد من اختيار نقطة المرجع الصحيحة لقياس الجهاز (من المقدمة، الخلفية، قاعدة الحامل، أو الزاوية).',
-      'لقياس الارتفاعات (فيثاغورس): خذ القراءة المائلة لقمة الجدار ثم القراءة الأفقية العمودية لتحصل على الارتفاع تلقائياً.',
-      'لحساب المساحة أو الحجم في الغرف: فعّل وضع m² أو m³ وارصد الطول ثم العرض (ثم الارتفاع).',
-      'مع الليزر الدوار (Rotary Laser): ثبته على حامل واضبط المنسوب من الروبير واستخدم حساس الاستقبال (Receiver) لضبط الصب.',
-    ],
-    tips: [
-      'في الشمس القوية أو المسافات فوق 20م استخدم لوحة هدف عاكسة (Laser Target Plate) لتحصل على قراءة دقيقة.',
-    ],
-  },
-  {
-    id: 'drone-survey',
-    cat: 'drone',
-    device: 'Drone / Photogrammetry',
-    title: 'المساحة الجوية بالدرون ونقاط التحكم الأرضية (GCPs)',
-    summary: 'تخطيط مسارات الطيران المساحي، توزيع نقاط GCP، وإنتاج الخرائط الكنتورية ونماذج DEM و Orthomosaic.',
-    badge: 'متقدم · حديث',
-    brands: 'DJI Matrice / Mavic 3E · Pix4D · Agisoft',
-    steps: [
-      'وزّع نقاط تحكم أرضية (GCPs) واضحة على الأرض (4 في الأركان + 1 أو أكثر في المنتصف) وارصدها بجهاز GPS RTK.',
-      'خطط مسار الطيران بتداخل أمامي (Front Overlap ≥ 80%) وجانبي (Side Overlap ≥ 70%).',
-      'تأكد من ثبات سرعة الطيران وظروف الإضاءة وتجنب الرياح القوية فوق الحد المسموح.',
-      'بعد معالجة الصور اربطها بنقاط GCP وتأكد من انخفاض خطأ RMS لأقل من 3-5 سم.',
-      'صدّر Orthomosaic (GeoTIFF)، نموذج الارتفاعات (DSM/DTM)، والكنتور بصيغة DXF/SHP للعمل على Civil 3D.',
-    ],
-    tips: [
-      'احفظ نسخة احتياطية من نقاط التحقق (Check Points) مستقلة عن GCP لقياس دقة الخريطة الحقيقية.',
-    ],
-  },
-  {
-    id: 'math-formulas',
-    cat: 'math',
-    device: 'المعادلات المساحية',
-    title: 'ملخص القوانين المساحية الأساسية للمهندس في الموقع',
-    summary: 'جميع معادلات المسافات والانحرافات والميل والمنحنيات والأوتار والمساحات في مرجع واحد سريع.',
-    badge: 'مرجع شامل',
-    steps: [
-      'مساحة أي مضلع مغلق تُحسب بدقة من الإحداثيات بطريقة Shoelace (مطبقة تلقائياً داخل أداة حساب المساحة بالتطبيق).',
-      'نسبة الميل (Slope %) = (فرق المنسوب ÷ المسافة الأفقية) × 100، بينما 1:n تعني ارتفاع 1م لكل n متر أفقي.',
-      'للتدقيق السريع في تربيع الغرف والقواعد استخدم قاعدة 3 - 4 - 5 أو تساوي القطرين (d₁ = d₂).',
-      'عند توقيع منحنى دائري أفقي بسيط احسب طول المماس T وطول المنحنى L وطول الوتر الكلي C من نصف القطر R والزاوية المركزية Δ.',
-    ],
-    formulas: [
-      { label: 'المسافة الأفقية', eq: 'HD = √(ΔE² + ΔN²)' },
-      { label: 'الميل كنسبة مئوية', eq: 'Slope% = (ΔZ / HD) × 100' },
-      { label: 'طول المماس للمنحنى', eq: 'T = R × tan(Δ / 2)' },
-      { label: 'طول المنحنى الدائري', eq: 'L = (π × R × Δ°) / 180' },
-      { label: 'مساحة Shoelace', eq: 'A = ½ |Σ(Eᵢ·Nᵢ₊₁ - Eᵢ₊₁·Nᵢ)|' },
-      { label: 'قطر المستطيل للتربيع', eq: 'd = √(L² + W²)' },
-    ],
-    tips: [
-      'استخدم أداة «حساب مساحة» و«مناسيب» و«Civil Tools» في التطبيق لتطبيق هذه القوانين مباشرة وتصدير تقارير PDF.',
-    ],
-  },
-];
-
-const CATEGORIES: Array<{ id: LibCategory; label: string; icon: React.ReactNode }> = [
-  { id: 'all', label: 'الكل', icon: <BookOpen className="w-3.5 h-3.5" /> },
-  { id: 'total', label: 'توتال ستيشن', icon: <Crosshair className="w-3.5 h-3.5" /> },
-  { id: 'gps', label: 'GPS RTK', icon: <Radio className="w-3.5 h-3.5" /> },
-  { id: 'level', label: 'ميزان القامة', icon: <Ruler className="w-3.5 h-3.5" /> },
-  { id: 'theodolite', label: 'ثيودوليت', icon: <Compass className="w-3.5 h-3.5" /> },
-  { id: 'laser', label: 'الليزر', icon: <Layers className="w-3.5 h-3.5" /> },
-  { id: 'drone', label: 'الدرون', icon: <Plane className="w-3.5 h-3.5" /> },
-  { id: 'math', label: 'القوانين', icon: <Calculator className="w-3.5 h-3.5" /> },
-];
+function getDeviceAccent(cat: SimpleDeviceGuide['cat']): string {
+  switch (cat) {
+    case 'total':
+      return 'bg-[#e2b859]/15 border-[#e2b859]/40 text-[#fae8b2]';
+    case 'gps':
+      return 'bg-[#22c55e]/15 border-[#22c55e]/35 text-[#86efac]';
+    case 'level':
+      return 'bg-[#38bdf8]/15 border-[#38bdf8]/35 text-[#7dd3fc]';
+    case 'scanstation':
+      return 'bg-[#14b8a6]/15 border-[#14b8a6]/35 text-[#99f6e4]';
+    case 'laser':
+      return 'bg-[#f43f5e]/15 border-[#f43f5e]/35 text-[#fecdd3]';
+    case 'drone':
+      return 'bg-[#06b6d4]/15 border-[#06b6d4]/35 text-[#a5f3fc]';
+    case 'tools':
+      return 'bg-[#f59e0b]/15 border-[#f59e0b]/35 text-[#fde68a]';
+    case 'math':
+      return 'bg-[#818cf8]/15 border-[#818cf8]/35 text-[#c7d2fe]';
+  }
+}
 
 export function SurveyingLibraryScreen({ onBack }: { onBack: () => void }) {
-  const [cat, setCat] = useState<LibCategory>('all');
+  const [cat, setCat] = useState<DeviceCategoryId>('all');
   const [query, setQuery] = useState('');
-  const [openId, setOpenId] = useState<string>('ts-setup');
+  const [openId, setOpenId] = useState<string>('total');
+  const [innerTabs, setInnerTabs] = useState<Record<string, InnerTab>>({});
+  const [openLessons, setOpenLessons] = useState<Record<string, boolean>>({});
+  const [showMatcher, setShowMatcher] = useState(true);
+  const [pickedJobId, setPickedJobId] = useState<string>(JOB_MATCHER[0].id);
+
+  const isLessonOpen = (guideId: string, idx: number) => {
+    const key = `${guideId}-${idx}`;
+    return key in openLessons ? openLessons[key] : idx === 0;
+  };
+
+  const toggleLesson = (guideId: string, idx: number) => {
+    const key = `${guideId}-${idx}`;
+    setOpenLessons((prev) => ({ ...prev, [key]: !isLessonOpen(guideId, idx) }));
+  };
+
+  const pickedJob = useMemo(
+    () => JOB_MATCHER.find((j) => j.id === pickedJobId) ?? JOB_MATCHER[0],
+    [pickedJobId]
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return SURVEY_GUIDES.filter((g) => {
+    return SIMPLE_DEVICE_GUIDES.filter((g) => {
       if (cat !== 'all' && g.cat !== cat) return false;
       if (!q) return true;
       return (
-        g.title.toLowerCase().includes(q) ||
-        g.device.toLowerCase().includes(q) ||
-        g.summary.toLowerCase().includes(q) ||
-        (g.brands?.toLowerCase().includes(q) ?? false) ||
-        g.steps.some((s) => s.toLowerCase().includes(q))
+        g.name.toLowerCase().includes(q) ||
+        g.englishName.toLowerCase().includes(q) ||
+        g.tagline.toLowerCase().includes(q) ||
+        g.chatIntro.some((c) => c.text.toLowerCase().includes(q)) ||
+        g.brands.some(
+          (b) =>
+            b.brand.toLowerCase().includes(q) ||
+            b.talk.toLowerCase().includes(q) ||
+            b.famousModels.toLowerCase().includes(q)
+        ) ||
+        g.pages.some(
+          (p) =>
+            p.pageName.toLowerCase().includes(q) ||
+            p.whatItDoes.toLowerCase().includes(q) ||
+            (p.otherNames?.toLowerCase().includes(q) ?? false)
+        ) ||
+        g.howToSteps.some(
+          (s) => s.title.toLowerCase().includes(q) || s.talk.toLowerCase().includes(q)
+        )
       );
     });
   }, [cat, query]);
 
+  const activeTabFor = (id: string): InnerTab => innerTabs[id] ?? 'brands';
+
+  const setTabFor = (id: string, tab: InnerTab) => {
+    setInnerTabs((prev) => ({ ...prev, [id]: tab }));
+  };
+
+  const jumpToGuide = (guideId: string) => {
+    setCat('all');
+    setQuery('');
+    setOpenId(guideId);
+    setTabFor(guideId, 'brands');
+    setTimeout(() => {
+      document.getElementById(`guide-card-${guideId}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 60);
+  };
+
   return (
     <div className="animate-panel space-y-5 max-w-4xl mx-auto">
       <ScreenHeader
-        title="مكتبة تعليم المساحة والأجهزة"
-        subtitle="دليل ميداني شامل لكل أجهزة المساحة والخطوات العملية والقوانين"
+        title="تعليم المساحة — قعدة صحاب"
+        subtitle="كل جهاز بماركاته (سوكيا، لايكا، توبكون، تريمبل، نيكون...) وكل صفحة جوه شاشته بالبلدي"
         onBack={onBack}
       />
 
-      {/* Search & Category Filter */}
-      <div className="gold-card rounded-2xl p-4 space-y-3 border-[#e2b859]/35">
+      {/* Quick Job Matcher */}
+      <section className="gold-card rounded-2xl p-4 sm:p-5 border-[#e2b859]/40 space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-[#e2b859]/15 border border-[#e2b859]/35 text-[#fae8b2] flex items-center justify-center shrink-0 mt-0.5">
+              <Sparkles className="w-4 h-4" />
+            </span>
+            <div>
+              <h2 className="font-display font-extrabold text-sm sm:text-base text-[#fae8b2]">
+                معاك شغلانة ومحتار تجيب أنهي جهاز؟
+              </h2>
+              <p className="text-xs text-[#cbb88c] leading-relaxed">
+                اضغط على نوع الشغلانة وهقولك الجهاز والماركات اللي تمشيك صح.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMatcher((v) => !v)}
+            className="h-8 px-2.5 rounded-lg bg-[#14110b] border border-[#e2b859]/25 text-[#e2b859] text-[11px] font-display font-bold shrink-0 cursor-pointer flex items-center gap-1"
+          >
+            <span>{showMatcher ? 'إخفاء' : 'افتح'}</span>
+            {showMatcher ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+
+        {showMatcher && (
+          <div className="space-y-3 pt-1">
+            <div className="flex flex-wrap gap-1.5">
+              {JOB_MATCHER.map((item) => {
+                const active = item.id === pickedJobId;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setPickedJobId(item.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-display font-bold cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#e2b859] text-[#140f05]'
+                        : 'bg-[#120f09] border border-[#e2b859]/25 text-[#e8d9b5] hover:border-[#e2b859]/60'
+                    }`}
+                  >
+                    {item.job}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="rounded-xl bg-[#0c0a06] border border-[#e2b859]/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs text-[#a89a7a]">اللي يمشّيك زي الفل:</p>
+                <p className="font-display font-extrabold text-sm sm:text-base text-[#faf4e6]">
+                  {pickedJob.recommendedDevice}
+                </p>
+                <p className="text-xs font-display text-[#e2b859]">{pickedJob.recommendedBrands}</p>
+                <p className="text-xs text-[#d6c7a1] leading-relaxed">{pickedJob.why}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => jumpToGuide(pickedJob.targetGuideId)}
+                className="h-9 px-3.5 rounded-xl bg-[#e2b859]/18 hover:bg-[#e2b859]/28 border border-[#e2b859]/45 text-[#fae8b2] text-xs font-display font-bold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <span>احكيلي عنه</span>
+                <ArrowDownLeft className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Search & Category Chips */}
+      <div className="gold-card rounded-2xl p-4 space-y-3 border-[#e2b859]/30">
         <div className="relative">
           <Search className="w-4 h-4 text-[#e2b859] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="ابحث عن جهاز أو عملية (مثل: توتال، Resection، RTK، ميزان القامة، Bowditch)..."
+            placeholder="دور على ماركة أو صفحة (مثلاً: سوكيا، لايكا، تريمبل، نيكون، Resection، سكان ستيشن)..."
             className="w-full h-11 pr-10 pl-4 rounded-xl bg-[#0d0b08] border border-[#e2b859]/30 text-sm text-[#faf4e6] placeholder:text-[#8f8266] focus:border-[#e2b859] focus:outline-none"
           />
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          {CATEGORIES.map((c) => {
+          {DEVICE_CATEGORIES.map((c) => {
             const active = cat === c.id;
             return (
               <button
@@ -345,7 +255,7 @@ export function SurveyingLibraryScreen({ onBack }: { onBack: () => void }) {
                     : 'bg-[#15120c] border border-[#e2b859]/25 text-[#e8d9b5] hover:border-[#e2b859]/60'
                 }`}
               >
-                {c.icon}
+                {getCategoryIcon(c.id)}
                 <span>{c.label}</span>
               </button>
             );
@@ -353,75 +263,240 @@ export function SurveyingLibraryScreen({ onBack }: { onBack: () => void }) {
         </div>
       </div>
 
-      {/* Results Count */}
+      {/* Results Hint */}
       <div className="flex items-center justify-between text-xs text-[#bfb191] px-1">
-        <span>عدد الدروس المعروضة: <strong className="text-[#fae8b2]">{filtered.length}</strong></span>
-        <span>اضغط على أي درس لفتح الشرح التفصيلي والخطوات</span>
+        <span>
+          المعروض: <strong className="text-[#fae8b2]">{filtered.length}</strong> أجهزة وموضوعات
+        </span>
+        <span>اضغط على الجهاز عشان تشوف الماركات وصفحاته</span>
       </div>
 
-      {/* Guide Accordion List */}
-      <div className="space-y-3">
+      {/* Device Cards */}
+      <div className="space-y-3.5">
         {filtered.map((g) => {
           const isOpen = openId === g.id;
+          const activeTab = activeTabFor(g.id);
+
           return (
-            <article key={g.id} className="gold-card rounded-2xl overflow-hidden border-[#e2b859]/30">
+            <article
+              key={g.id}
+              id={`guide-card-${g.id}`}
+              className={`gold-card rounded-2xl overflow-hidden transition-colors scroll-mt-20 ${
+                isOpen ? 'border-[#e2b859]/55' : 'border-[#e2b859]/25'
+              }`}
+            >
+              {/* Card Header */}
               <button
                 type="button"
                 onClick={() => setOpenId(isOpen ? '' : g.id)}
                 className="w-full p-4 sm:p-5 flex items-start justify-between gap-3 text-right cursor-pointer hover:bg-[#17130c]/60 transition-colors"
               >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-mono font-bold text-[#fae8b2] bg-[#e2b859]/18 border border-[#e2b859]/35 px-2 py-0.5 rounded-md">
-                      {g.device}
-                    </span>
-                    <span className="text-[11px] text-[#4ade80] font-display">{g.badge}</span>
-                  </div>
-                  <h2 className="font-display font-extrabold text-base sm:text-lg text-[#faf4e6]">
-                    {g.title}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-[#cbb88c] leading-relaxed">{g.summary}</p>
-                  {g.brands && (
-                    <p className="text-[11px] font-mono text-[#96896d] pt-0.5" dir="ltr">
-                      {g.brands}
+                <div className="flex items-start gap-3 min-w-0">
+                  <span
+                    className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${getDeviceAccent(
+                      g.cat
+                    )}`}
+                  >
+                    {getCategoryIcon(g.cat)}
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-display font-extrabold text-base sm:text-lg text-[#faf4e6]">
+                        {g.name}
+                      </h2>
+                      <span
+                        className="text-[11px] font-mono text-[#a79a7d] bg-[#0c0a06] border border-[#e2b859]/20 px-2 py-0.5 rounded-md"
+                        dir="ltr"
+                      >
+                        {g.englishName}
+                      </span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-[#e2b859] font-display font-semibold">
+                      {g.tagline}
                     </p>
-                  )}
+                    <p className="text-[11px] text-[#bfb191]">
+                      {g.brands.length} {g.cat === 'math' ? 'قواعد' : 'ماركات وأنواع'} · {g.pages.length} {g.cat === 'tools' ? 'تفاصيل مهمة' : 'صفحات جوه الجهاز'} · حكاية من الموقع
+                    </p>
+                  </div>
                 </div>
-                <span className="w-9 h-9 rounded-xl bg-[#0d0b08] border border-[#e2b859]/25 text-[#e2b859] flex items-center justify-center shrink-0 mt-1">
+                <span className="w-9 h-9 rounded-xl bg-[#0d0b08] border border-[#e2b859]/25 text-[#e2b859] flex items-center justify-center shrink-0 mt-0.5">
                   {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                 </span>
               </button>
 
               {isOpen && (
-                <div className="px-4 sm:px-5 pb-5 pt-1 border-t border-[#e2b859]/15 space-y-4">
-                  {/* Steps */}
-                  <div className="space-y-2 pt-2">
-                    <h3 className="font-display font-bold text-sm text-[#fae8b2]">الخطوات العملية الميدانية:</h3>
-                    <ol className="space-y-2">
-                      {g.steps.map((s, idx) => (
-                        <li key={idx} className="flex items-start gap-2.5 text-sm text-[#f3ead6] leading-relaxed">
-                          <span className="w-6 h-6 rounded-lg bg-[#e2b859]/20 border border-[#e2b859]/40 text-[#fae8b2] font-mono font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
-                            {idx + 1}
-                          </span>
-                          <span>{s}</span>
-                        </li>
-                      ))}
-                    </ol>
+                <div className="px-4 sm:px-5 pb-5 border-t border-[#e2b859]/15 space-y-4">
+                  {/* Two-Person Friendly Chat Intro */}
+                  <div className="mt-4 space-y-2.5">
+                    {g.chatIntro.map((line, idx) => {
+                      const isFriend = line.speaker === 'زميلك المسّاح';
+                      return (
+                        <div
+                          key={idx}
+                          className={`rounded-2xl p-3 sm:p-3.5 flex items-start gap-2.5 border ${
+                            isFriend
+                              ? 'bg-[#141009] border-[#e2b859]/35 mr-3 sm:mr-6'
+                              : 'bg-[#0e131b] border-[#38bdf8]/25 ml-3 sm:ml-6'
+                          }`}
+                        >
+                          <MessageSquare
+                            className={`w-4 h-4 shrink-0 mt-1 ${
+                              isFriend ? 'text-[#e2b859]' : 'text-[#7dd3fc]'
+                            }`}
+                          />
+                          <div className="space-y-0.5 min-w-0">
+                            <p
+                              className={`text-[11px] font-display font-bold ${
+                                isFriend ? 'text-[#fae8b2]' : 'text-[#7dd3fc]'
+                              }`}
+                            >
+                              {line.speaker}:
+                            </p>
+                            <p className="text-xs sm:text-sm text-[#f3ead6] leading-relaxed">
+                              {line.text}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
 
-                  {/* Formulas */}
-                  {g.formulas && g.formulas.length > 0 && (
-                    <div className="rounded-xl bg-[#0b0a07] border border-[#38bdf8]/30 p-3.5 space-y-2">
-                      <h3 className="font-display font-bold text-xs text-[#7dd3fc] flex items-center gap-1.5">
-                        <Calculator className="w-3.5 h-3.5" />
-                        القوانين والمعادلات:
-                      </h3>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {g.formulas.map((f, idx) => (
-                          <div key={idx} className="rounded-lg bg-[#141821] border border-white/10 p-2.5">
-                            <p className="text-[11px] text-[#cbb88c]">{f.label}</p>
-                            <p className="font-mono text-xs sm:text-sm text-[#bae6fd] mt-1 font-bold" dir="ltr">
-                              {f.eq}
+                  {/* Clean 3-Tab Switcher */}
+                  <div className="grid grid-cols-3 gap-1.5 bg-[#0a0805] p-1 rounded-xl border border-[#e2b859]/20">
+                    {(
+                      [
+                        {
+                          id: 'brands',
+                          label: g.cat === 'math' ? 'القواعد' : 'الماركات والأنواع',
+                          icon: <Award className="w-3.5 h-3.5 hidden sm:inline" />,
+                        },
+                        {
+                          id: 'pages',
+                          label: g.cat === 'tools' ? 'أسرار القطع' : 'صفحات الجهاز',
+                          icon: <MonitorSmartphone className="w-3.5 h-3.5 hidden sm:inline" />,
+                        },
+                        {
+                          id: 'howto',
+                          label: 'حكاية الشغل',
+                          icon: <Lightbulb className="w-3.5 h-3.5 hidden sm:inline" />,
+                        },
+                      ] as Array<{ id: InnerTab; label: string; icon: React.ReactNode }>
+                    ).map((t) => {
+                      const selected = activeTab === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setTabFor(g.id, t.id)}
+                          className={`h-9 rounded-lg text-[11px] sm:text-xs font-display font-bold cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
+                            selected
+                              ? 'bg-[#e2b859] text-[#140f05]'
+                              : 'text-[#cbb88c] hover:text-[#faf4e6]'
+                          }`}
+                        >
+                          {t.icon}
+                          <span>{t.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* TAB 1: Brands & Used For */}
+                  {activeTab === 'brands' && (
+                    <div className="space-y-4">
+                      <div className="space-y-1.5">
+                        <p className="text-xs font-display font-bold text-[#cbb88c]">
+                          بيعمل إيه في الموقع؟
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {g.usedFor.map((use, idx) => (
+                            <div
+                              key={idx}
+                              className="flex items-start gap-2 rounded-lg bg-[#0d0b08] border border-white/5 px-3 py-2 text-xs text-[#efe5cf]"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[#4ade80] shrink-0 mt-0.5" />
+                              <span>{use}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <h3 className="font-display font-bold text-sm text-[#fae8b2]">
+                          {g.brandsTitle}:
+                        </h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {g.brands.map((b, idx) => (
+                            <div
+                              key={idx}
+                              className="rounded-xl bg-[#0d0b08] border border-[#e2b859]/25 p-3.5 space-y-2"
+                            >
+                              <div className="space-y-0.5">
+                                <h4 className="font-display font-extrabold text-sm text-[#fae8b2]">
+                                  {b.brand}
+                                </h4>
+                                <p className="text-[11px] text-[#e2b859]/90 font-display">
+                                  {b.originAndRep}
+                                </p>
+                              </div>
+                              <p className="text-xs text-[#f3ead6] leading-relaxed">{b.talk}</p>
+                              <div className="rounded-lg bg-[#14110b] border border-white/5 px-2.5 py-2 space-y-1">
+                                <p className="text-[11px] text-[#86efac]">
+                                  <strong className="font-display">أحسن لـ:</strong> {b.bestFor}
+                                </p>
+                                <p className="text-[11px] font-mono text-[#7dd3fc]" dir="ltr">
+                                  {b.famousModels}
+                                </p>
+                              </div>
+                              {b.watchOut && (
+                                <p className="text-[11px] text-[#fca5a5] leading-relaxed">
+                                  خلي بالك: {b.watchOut}
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 2: Internal Device Pages / Menus */}
+                  {activeTab === 'pages' && (
+                    <div className="space-y-3">
+                      <div className="space-y-1">
+                        <h3 className="font-display font-bold text-sm text-[#fae8b2]">
+                          {g.pagesTitle}:
+                        </h3>
+                        <p className="text-xs text-[#cbb88c] leading-relaxed">{g.pagesNote}</p>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {g.pages.map((p, idx) => (
+                          <div
+                            key={idx}
+                            className="rounded-xl bg-[#0d0b08] border border-[#e2b859]/22 p-3.5 space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h4 className="font-display font-extrabold text-sm text-[#fae8b2] flex items-center gap-2">
+                                <span className="w-6 h-6 rounded-lg bg-[#e2b859]/20 border border-[#e2b859]/40 text-[#fae8b2] font-mono text-xs flex items-center justify-center shrink-0">
+                                  {idx + 1}
+                                </span>
+                                <span>{p.pageName}</span>
+                              </h4>
+                            </div>
+                            {p.otherNames && (
+                              <p
+                                className="text-[11px] font-mono text-[#7dd3fc] bg-[#101622] border border-[#38bdf8]/20 rounded-lg px-2.5 py-1 inline-block"
+                                dir="ltr"
+                              >
+                                {p.otherNames}
+                              </p>
+                            )}
+                            <p className="text-xs sm:text-sm text-[#efe5cf] leading-relaxed">
+                              {p.whatItDoes}
+                            </p>
+                            <p className="text-[11px] sm:text-xs text-[#86efac] leading-relaxed pt-0.5">
+                              نصيحة صاحبي: {p.tip}
                             </p>
                           </div>
                         ))}
@@ -429,27 +504,168 @@ export function SurveyingLibraryScreen({ onBack }: { onBack: () => void }) {
                     </div>
                   )}
 
-                  {/* Field Tips */}
-                  <div className="rounded-xl bg-[#0d1710] border border-[#22c55e]/30 p-3.5 space-y-1.5">
-                    <h3 className="font-display font-bold text-xs text-[#86efac] flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      نصائح مهمة في الموقع:
-                    </h3>
-                    {g.tips.map((t, idx) => (
-                      <p key={idx} className="text-xs sm:text-sm text-[#dcfce7] leading-relaxed">• {t}</p>
-                    ))}
-                  </div>
+                  {/* TAB 3: Full Field Lessons, Real Story, Tips & Mistakes */}
+                  {activeTab === 'howto' && (
+                    <div className="space-y-4">
+                      {/* Full Non-Abbreviated Field Lessons per Device */}
+                      {(DEVICE_FIELD_LESSONS[g.id] ?? []).length > 0 && (
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between text-xs px-0.5">
+                            <span className="font-display font-bold text-[#fae8b2]">
+                              كل شغلانة بتعملها بالجهاز ده بالتفصيل ({DEVICE_FIELD_LESSONS[g.id].length}):
+                            </span>
+                            <span className="text-[#bfb191]">افتح أي درس</span>
+                          </div>
+                          {DEVICE_FIELD_LESSONS[g.id].map((lesson, lIdx) => {
+                            const lessonOpen = isLessonOpen(g.id, lIdx);
+                            return (
+                              <div
+                                key={lesson.title}
+                                className={`rounded-2xl overflow-hidden border transition-colors ${
+                                  lessonOpen
+                                    ? 'bg-[#0e0c08] border-[#e2b859]/45'
+                                    : 'bg-[#0b0906] border-[#e2b859]/20'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => toggleLesson(g.id, lIdx)}
+                                  className="w-full p-3.5 flex items-center justify-between gap-3 text-right cursor-pointer hover:bg-[#16120b]/70 transition-colors"
+                                >
+                                  <div className="flex items-start gap-2.5 min-w-0">
+                                    <span className="w-7 h-7 rounded-xl bg-[#e2b859]/20 border border-[#e2b859]/45 text-[#fae8b2] font-mono font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                                      {lIdx + 1}
+                                    </span>
+                                    <div className="min-w-0 space-y-0.5">
+                                      <h4 className="font-display font-extrabold text-sm text-[#fae8b2]">
+                                        {lesson.title}
+                                      </h4>
+                                      <p className="text-[11px] text-[#cbb88c] leading-relaxed">
+                                        {lesson.goal}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <span className="w-8 h-8 rounded-lg bg-[#14110b] border border-[#e2b859]/25 text-[#e2b859] flex items-center justify-center shrink-0">
+                                    {lessonOpen ? (
+                                      <ChevronUp className="w-4 h-4" />
+                                    ) : (
+                                      <ChevronDown className="w-4 h-4" />
+                                    )}
+                                  </span>
+                                </button>
 
-                  {/* Common Mistakes */}
-                  {g.errors && g.errors.length > 0 && (
-                    <div className="rounded-xl bg-[#1a0e0e] border border-[#ef4444]/35 p-3.5 space-y-1.5">
-                      <h3 className="font-display font-bold text-xs text-[#fca5a5] flex items-center gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5" />
-                        أخطاء شائعة يجب تجنبها:
-                      </h3>
-                      {g.errors.map((err, idx) => (
-                        <p key={idx} className="text-xs sm:text-sm text-[#fee2e2] leading-relaxed">• {err}</p>
-                      ))}
+                                {lessonOpen && (
+                                  <div className="px-3.5 pb-4 pt-2 border-t border-[#e2b859]/15 space-y-3">
+                                    <div className="flex items-center gap-1.5 text-[11px] font-display font-bold text-[#e2b859]">
+                                      <Target className="w-3.5 h-3.5" />
+                                      <span>الخطوات خطوة بخطوة:</span>
+                                    </div>
+                                    <ol className="space-y-2">
+                                      {lesson.steps.map((stepText, sIdx) => (
+                                        <li
+                                          key={sIdx}
+                                          className="flex items-start gap-2.5 text-xs sm:text-sm text-[#f3ead6] leading-relaxed"
+                                        >
+                                          <span className="w-5 h-5 rounded-full bg-[#1a150b] border border-[#e2b859]/35 text-[#e2b859] font-mono font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+                                            {sIdx + 1}
+                                          </span>
+                                          <span>{stepText}</span>
+                                        </li>
+                                      ))}
+                                    </ol>
+                                    <div className="rounded-xl bg-[#0d1a12] border border-[#22c55e]/35 p-3 flex items-start gap-2">
+                                      <ClipboardCheck className="w-4 h-4 text-[#4ade80] shrink-0 mt-0.5" />
+                                      <p className="text-xs sm:text-sm text-[#dcfce7] leading-relaxed">
+                                        <strong className="font-display text-[#86efac]">
+                                          تشييك سريع قبل ما تمشي:{' '}
+                                        </strong>
+                                        {lesson.check}
+                                      </p>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {g.formulas && g.formulas.length > 0 && (
+                        <div className="rounded-xl bg-[#0b0d14] border border-[#38bdf8]/30 p-3.5 space-y-2">
+                          <h3 className="font-display font-bold text-xs text-[#7dd3fc] flex items-center gap-1.5">
+                            <Calculator className="w-3.5 h-3.5" />
+                            حسبتها ببساطة:
+                          </h3>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            {g.formulas.map((f, idx) => (
+                              <div
+                                key={idx}
+                                className="rounded-lg bg-[#131824] border border-white/10 p-2.5 space-y-1"
+                              >
+                                <p className="text-xs font-display font-bold text-[#faf4e6]">
+                                  {f.title}
+                                </p>
+                                <p className="text-[11px] text-[#d6c7a1]">{f.plainRule}</p>
+                                <p className="text-[11px] text-[#86efac]">مثال: {f.example}</p>
+                                {f.eq && (
+                                  <p className="font-mono text-[10px] text-[#7dd3fc]" dir="ltr">
+                                    {f.eq}
+                                  </p>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="rounded-xl bg-[#0f131b] border border-[#38bdf8]/35 p-3.5 sm:p-4 space-y-2.5">
+                        <h3 className="font-display font-extrabold text-sm text-[#7dd3fc] flex items-center gap-1.5">
+                          <Lightbulb className="w-4 h-4 shrink-0" />
+                          <span>{g.example.title}</span>
+                        </h3>
+                        <p className="text-xs sm:text-sm text-[#e6eefc] leading-relaxed">
+                          {g.example.story}
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {g.example.numbers.map((n, idx) => (
+                            <div
+                              key={idx}
+                              className="rounded-lg bg-[#090d14] border border-white/10 px-3 py-2"
+                            >
+                              <p className="text-[10px] text-[#9fb2d1]">{n.label}</p>
+                              <p className="text-xs font-bold text-[#bae6fd] mt-0.5">{n.value}</p>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="rounded-lg bg-[#0d1e14] border border-[#22c55e]/35 px-3 py-2 text-xs sm:text-sm text-[#dcfce7] leading-relaxed">
+                          <strong className="font-display text-[#86efac]">الخلاصة: </strong>
+                          {g.example.result}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-[#0d1710] border border-[#22c55e]/30 p-3.5 space-y-1.5">
+                        <h3 className="font-display font-bold text-xs text-[#86efac] flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          نصايح من واقع الموقع:
+                        </h3>
+                        {g.goldenTips.map((t, idx) => (
+                          <p key={idx} className="text-xs sm:text-sm text-[#dcfce7] leading-relaxed">
+                            • {t}
+                          </p>
+                        ))}
+                      </div>
+
+                      <div className="rounded-xl bg-[#1a0e0e] border border-[#ef4444]/35 p-3.5 space-y-1.5">
+                        <h3 className="font-display font-bold text-xs text-[#fca5a5] flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          خلي بالك من الغلطات دي:
+                        </h3>
+                        {g.commonMistakes.map((err, idx) => (
+                          <p key={idx} className="text-xs sm:text-sm text-[#fee2e2] leading-relaxed">
+                            • {err}
+                          </p>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -460,7 +676,7 @@ export function SurveyingLibraryScreen({ onBack }: { onBack: () => void }) {
 
         {filtered.length === 0 && (
           <div className="gold-card rounded-2xl p-8 text-center text-sm text-[#bfb191]">
-            لا توجد نتائج مطابقة للبحث. جرّب كلمات أخرى مثل: توتال، GPS، ميزان، ليزر.
+            ملقيتش حاجة بالاسم ده. جرّب: سوكيا، لايكا، توبكون، تريمبل، نيكون، سكان ستيشن، أو Resection.
           </div>
         )}
       </div>
