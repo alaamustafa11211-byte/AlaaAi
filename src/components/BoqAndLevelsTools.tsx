@@ -3,8 +3,10 @@ import { Save, Plus, Trash2, Download, Grid3x3, Scale, RotateCcw } from 'lucide-
 import { SavedRecord } from '../types';
 import { downloadTextFile, formatNumber } from '../utils/storage';
 import { ScreenHeader } from './UiPrimitives';
+import { SteelTakeoffPanel } from './SteelTakeoffPanel';
+import { FinishingTakeoffPanel } from './FinishingTakeoffPanel';
 
-type BoqTab = 'concrete' | 'rebar' | 'masonry' | 'earthwork';
+type BoqTab = 'concrete' | 'rebar' | 'masonry' | 'earthwork' | 'steel' | 'finishing';
 type EarthworkMode = 'box' | 'area' | 'trench';
 
 export function BoqCalculatorScreen({
@@ -194,25 +196,27 @@ export function BoqCalculatorScreen({
   };
 
   return (
-    <div className="animate-panel max-w-3xl mx-auto space-y-5">
+    <div className={`animate-panel mx-auto space-y-5 ${tab === 'steel' || tab === 'finishing' ? 'max-w-4xl' : 'max-w-3xl'}`}>
       <ScreenHeader
         title="حصر كميات"
-        subtitle="خرسانة، حديد تسليح، مباني، وحصر الحفر والردم"
+        subtitle="خرسانة، حديد، مباني، حفر وردم، ستيل (20 شكل + جداول عالمية)، وتشطيبات"
         onBack={onBack}
       />
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
         {[
           { id: 'concrete' as const, label: 'خرسانة' },
           { id: 'rebar' as const, label: 'حديد تسليح' },
           { id: 'masonry' as const, label: 'مباني وطوب' },
           { id: 'earthwork' as const, label: 'حفر وردم' },
+          { id: 'steel' as const, label: 'حصر ستيل' },
+          { id: 'finishing' as const, label: 'تشطيبات' },
         ].map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={`min-h-[44px] rounded-xl text-sm font-display font-semibold cursor-pointer ${
+            className={`min-h-[44px] px-2 rounded-xl text-xs sm:text-sm font-display font-semibold cursor-pointer ${
               tab === t.id
                 ? 'gold-btn'
                 : 'bg-[#120f09] border border-[#e2b859]/25 text-[#ece1c6]'
@@ -572,14 +576,24 @@ export function BoqCalculatorScreen({
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={saveCurrent}
-        className="gold-btn w-full min-h-[48px] rounded-xl flex items-center justify-center gap-2 text-sm cursor-pointer"
-      >
-        <Save className="w-4 h-4" />
-        <span>حفظ نتيجة الحصر في ملفاتي</span>
-      </button>
+      {tab === 'steel' && (
+        <SteelTakeoffPanel onSaveRecord={onSaveRecord} onToast={onToast} />
+      )}
+
+      {tab === 'finishing' && (
+        <FinishingTakeoffPanel onSaveRecord={onSaveRecord} onToast={onToast} />
+      )}
+
+      {tab !== 'steel' && tab !== 'finishing' && (
+        <button
+          type="button"
+          onClick={saveCurrent}
+          className="gold-btn w-full min-h-[48px] rounded-xl flex items-center justify-center gap-2 text-sm cursor-pointer"
+        >
+          <Save className="w-4 h-4" />
+          <span>حفظ نتيجة الحصر في ملفاتي</span>
+        </button>
+      )}
     </div>
   );
 }

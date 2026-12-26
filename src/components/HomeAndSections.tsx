@@ -253,7 +253,7 @@ export function EngineeringDepartment({
     {
       id: 'boq',
       title: 'حصر كميات',
-      subtitle: 'خرسانة - حديد - مباني - لياسة',
+      subtitle: 'خرسانة - حديد - ستيل - تشطيبات - حفر وردم',
       icon: <Layers className="w-7 h-7 text-[#e2b859]" />,
     },
     {
