@@ -39,6 +39,7 @@ import {
   saveRecords,
   saveSettings,
 } from './utils/storage';
+import { LAST_SCREEN_KEY } from './utils/cadWorkspaceDb';
 import { AutoCadEmblem, PortraitAvatar, ToastBanner, ToastMessage } from './components/UiPrimitives';
 import { SplashScreen } from './components/SplashAndLockScreens';
 import {
@@ -72,7 +73,20 @@ export default function App() {
   const [projects, setProjects] = useState<ContractorProject[]>(() => loadProjects());
   const [cadFiles, setCadFiles] = useState<CadFileRecord[]>(() => loadCadFiles());
 
-  const [screen, setScreen] = useState<ScreenId>('home');
+  const [screen, setScreen] = useState<ScreenId>(() => {
+    try {
+      const saved = window.localStorage.getItem(LAST_SCREEN_KEY) as ScreenId | null;
+      const valid: ScreenId[] = [
+        'home', 'autocad', 'gps', 'engineering', 'civil', 'area', 'units',
+        'boq', 'levels', 'surveylib', 'surveyworks', 'lisp', 'camera', 'ocr',
+        'ai', 'files', 'projects', 'pdf', 'settings', 'guide', 'features', 'about',
+      ];
+      if (saved && valid.includes(saved)) return saved;
+    } catch {
+      /* ignore */
+    }
+    return 'home';
+  });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [pendingCadDxf, setPendingCadDxf] = useState<{ text: string; name: string } | null>(null);
@@ -192,9 +206,18 @@ export default function App() {
 
   const navigate = (next: ScreenId) => {
     setScreen(next);
+    if (next !== 'splash' && next !== 'lock') {
+      try { window.localStorage.setItem(LAST_SCREEN_KEY, next); } catch { /* ignore */ }
+    }
     setDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    if (screen !== 'splash' && screen !== 'lock') {
+      try { window.localStorage.setItem(LAST_SCREEN_KEY, screen); } catch { /* ignore */ }
+    }
+  }, [screen]);
 
   if (screen === 'splash') {
     return (

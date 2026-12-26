@@ -23,6 +23,7 @@ export interface ParsedDwgResult {
   pdmode?: number;
   pdsize?: number;
   insunits?: number;
+  insbase?: { x: number; y: number };
   ltscale?: number;
   modelCount: number;
   paperCount: number;
@@ -819,6 +820,10 @@ export async function parseDwgBuffer(
           pdmode: typeof header?.PDMODE === 'number' ? header.PDMODE : undefined,
           pdsize: typeof header?.PDSIZE === 'number' ? header.PDSIZE : undefined,
           insunits: typeof header?.INSUNITS === 'number' ? header.INSUNITS : undefined,
+          insbase: (() => {
+            const b = header?.INSBASE as { x?: number; y?: number } | undefined;
+            return b && typeof b.x === 'number' && typeof b.y === 'number' ? { x: b.x, y: b.y } : undefined;
+          })(),
           ltscale: typeof header?.LTSCALE === 'number' ? header.LTSCALE : undefined,
           modelCount,
           paperCount,
@@ -859,6 +864,7 @@ export async function parseDwgBuffer(
           pdmode: parsed.pdmode,
           pdsize: parsed.pdsize,
           insunits: parsed.insunits,
+          insbase: parsed.insbase,
           ltscale: parsed.ltscale,
           modelCount: parsed.modelCount,
           paperCount: parsed.paperCount,

@@ -13,7 +13,12 @@ export function cloneEntityWithId(e: DxfEntity, dx = 0, dy = 0, prefix = 'cp'): 
   if (e.type === 'LINE') return { ...e, id, x1: e.x1 + dx, y1: e.y1 + dy, x2: e.x2 + dx, y2: e.y2 + dy };
   if (e.type === 'CIRCLE' || e.type === 'ARC') return { ...e, id, cx: e.cx + dx, cy: e.cy + dy };
   if (e.type === 'POINT' || e.type === 'TEXT') return { ...e, id, x: e.x + dx, y: e.y + dy };
-  return { ...e, id, points: e.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+  return {
+    ...e,
+    id,
+    points: e.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+    holes: e.holes ? e.holes.map((h) => h.map((p) => ({ x: p.x + dx, y: p.y + dy }))) : undefined,
+  };
 }
 
 /** Rotate an entity around an arbitrary pivot point (cx, cy) */

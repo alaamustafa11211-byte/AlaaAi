@@ -83,6 +83,19 @@ import {
   SAMPLE_FLOORPLAN_DXF,
 } from '../utils/dxfParser';
 import {
+  CAD_CLIPBOARD_LOCAL_KEY,
+  CAD_SYNC_CHANNEL,
+  clearCadWorkspaceDb,
+  getUnitScaleToMeters,
+  getUnitShortLabel,
+  loadCadClipboardDb,
+  loadCadWorkspaceDb,
+  readLocalClipboardFast,
+  saveCadClipboardDb,
+  saveCadWorkspaceDb,
+  SavedCadTab,
+} from '../utils/cadWorkspaceDb';
+import {
   adaptInkForBackground,
   lineweightToPx,
   resolveLineDash,
@@ -303,8 +316,9 @@ const CAD_COMMANDS: CadCmdDef[] = [
   { cmd: 'SETBYLAYER', alias: 'SBL', label: 'إرجاع لون وخط المحدد للطبقة', syntax: 'SBL' },
   { cmd: 'SOLID', alias: 'SO', label: 'رسم مستطيل ملوّن مصمت (Solid Fill)', syntax: 'SO (ركنين)' },
   { cmd: 'LAYOFF', alias: 'LO', label: 'إخفاء طبقة العنصر المنقور عليه', syntax: 'LO' },
-  { cmd: 'COPYBASE', alias: 'CB', label: 'نسخ العناصر للحافظة الداخلية', syntax: 'CB' },
-  { cmd: 'PASTECLIP', alias: 'PASTE', label: 'لصق العناصر المنسوخة في اللوحة', syntax: 'PASTE' },
+  { cmd: 'COPYBASE', alias: 'CB', label: 'نسخ العناصر للحافظة (تشتغل بين اللوحات)', syntax: 'CB' },
+  { cmd: 'PASTECLIP', alias: 'PASTE', label: 'لصق العناصر المنسوخة بإزاحة بسيطة', syntax: 'PASTE' },
+  { cmd: 'PASTEORIG', alias: 'PCAL', label: 'لصق بنفس الإحداثيات الأصلية (Paste Calibrate)', syntax: 'PCAL | PASTEORIG' },
   { cmd: 'FIND', alias: 'FI', label: 'بحث وتحديد النصوص داخل اللوحة', syntax: 'FIND نص' },
   { cmd: 'TEXTEDIT', alias: 'ED', label: 'تعديل النص المحدد مباشرة', syntax: 'ED' },
   { cmd: 'REVERSE', alias: 'REV', label: 'عكس اتجاه نقاط الـ Polyline', syntax: 'REV' },
@@ -430,7 +444,25 @@ function translateEntity(e: DxfEntity, dx: number, dy: number): DxfEntity {
   if (e.type === 'LINE') return { ...e, x1: e.x1 + dx, y1: e.y1 + dy, x2: e.x2 + dx, y2: e.y2 + dy };
   if (e.type === 'CIRCLE' || e.type === 'ARC') return { ...e, cx: e.cx + dx, cy: e.cy + dy };
   if (e.type === 'POINT' || e.type === 'TEXT') return { ...e, x: e.x + dx, y: e.y + dy };
-  return { ...e, points: e.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+  return {
+    ...e,
+    points: e.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+    holes: e.holes ? e.holes.map((h) => h.map((p) => ({ x: p.x + dx, y: p.y + dy }))) : undefined,
+  };
+}
+
+/** Scales an entity around the World Origin (0,0) for exact unit conversion (e.g. mm <-> m) without shifting position! */
+function scaleEntityFromOrigin(e: DxfEntity, f: number): DxfEntity {
+  if (!Number.isFinite(f) || f <= 0 || Math.abs(f - 1) < 1e-12) return e;
+  if (e.type === 'LINE') return { ...e, x1: e.x1 * f, y1: e.y1 * f, x2: e.x2 * f, y2: e.y2 * f };
+  if (e.type === 'CIRCLE' || e.type === 'ARC') return { ...e, cx: e.cx * f, cy: e.cy * f, r: e.r * f };
+  if (e.type === 'POINT') return { ...e, x: e.x * f, y: e.y * f, z: e.z !== undefined ? e.z * f : undefined };
+  if (e.type === 'TEXT') return { ...e, x: e.x * f, y: e.y * f, h: Math.max(1e-6, e.h * f), width: e.width !== undefined ? e.width * f : undefined };
+  return {
+    ...e,
+    points: e.points.map((p) => ({ x: p.x * f, y: p.y * f })),
+    holes: e.holes ? e.holes.map((h) => h.map((p) => ({ x: p.x * f, y: p.y * f }))) : undefined,
+  };
 }
 
 function rotateEntity(e: DxfEntity, angleDeg: number): DxfEntity {
@@ -567,6 +599,28 @@ function makeEllipsePoints(cx: number, cy: number, rx: number, ry: number) {
   return pts;
 }
 
+const readSavedCadClipboard = readLocalClipboardFast;
+
+interface CadDrawingTab extends SavedCadTab {
+  undoStack: DxfEntity[][];
+  redoStack: DxfEntity[][];
+  selectedIds: string[];
+  pdfBytes: ArrayBuffer | null;
+  pdfUrl: string | null;
+  dwgInfo: { name: string; size: number; header: string } | null;
+}
+
+// Instant in-memory clipboard shared across ALL open CAD tabs & remounts (synced with IndexedDB)
+let liveCadClipboard: {
+  entities: DxfEntity[];
+  layerColors: Record<string, string>;
+  sourceFile: string;
+  basePoint?: { x: number; y: number };
+  insunits?: number;
+  insbase?: { x: number; y: number };
+  copiedAt: number;
+} | null = null;
+
 export function AutoCadStudioScreen({
   cadFiles,
   initialDxf,
@@ -613,6 +667,38 @@ export function AutoCadStudioScreen({
   const [exportBusy, setExportBusy] = useState<string | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [openAsOverlay, setOpenAsOverlay] = useState(false);
+  const openInNewTabRef = useRef(false);
+  const initialTabIdRef = useRef('tab_1');
+  const [tabs, setTabs] = useState<CadDrawingTab[]>(() => [{
+    id: initialTabIdRef.current,
+    fileName: 'Drawing1.dxf',
+    entities: initialParsed.entities,
+    layers: initialParsed.layers,
+    layerColors: { ...DEFAULT_LAYER_COLORS },
+    hiddenLayers: [],
+    activeLayer: 'WALLS',
+    activeColor: 'bylayer',
+    insunits: initialParsed.insunits,
+    insbase: initialParsed.insbase,
+    spaceFilter: 'model',
+    paperEntityCount: 0,
+    pointStyle: DEFAULT_POINT_STYLE,
+    customBlocks: {},
+    underlay: null,
+    view: { scale: 34, offsetX: 0, offsetY: 0, originX: 0, originY: 0 },
+    workspaceMode: 'model',
+    undoStack: [],
+    redoStack: [],
+    selectedIds: [],
+    pdfBytes: null,
+    pdfUrl: null,
+    dwgInfo: null,
+  }]);
+  const [activeTabId, setActiveTabId] = useState<string>(initialTabIdRef.current);
+  const tabsRef = useRef<CadDrawingTab[]>(tabs);
+  const activeTabIdRef = useRef<string>(activeTabId);
+  useEffect(() => { tabsRef.current = tabs; }, [tabs]);
+  useEffect(() => { activeTabIdRef.current = activeTabId; }, [activeTabId]);
   const underlayImgRef = useRef<HTMLImageElement | null>(null);
   const pdfBytesRef = useRef<ArrayBuffer | null>(null);
 
@@ -676,8 +762,94 @@ export function AutoCadStudioScreen({
   const [dimContLast, setDimContLast] = useState<{ x: number; y: number } | null>(null);
   const [activeColor, setActiveColor] = useState<string>('bylayer');
   const [showColorPopover, setShowColorPopover] = useState(false);
-  const [clipboardEnts, setClipboardEnts] = useState<DxfEntity[]>([]);
+  const [activeInsunits, setActiveInsunits] = useState<number | undefined>(initialParsed.insunits);
+  const [activeInsbase, setActiveInsbase] = useState<{ x: number; y: number } | undefined>(initialParsed.insbase);
+  const [clipboardEnts, setClipboardEnts] = useState<DxfEntity[]>(() => readSavedCadClipboard().entities);
+  const [clipboardMeta, setClipboardMeta] = useState<{
+    layerColors: Record<string, string>;
+    sourceFile: string;
+    basePoint?: { x: number; y: number };
+    insunits?: number;
+    insbase?: { x: number; y: number };
+  }>(() => {
+    const saved = readSavedCadClipboard();
+    return {
+      layerColors: saved.layerColors,
+      sourceFile: saved.sourceFile,
+      basePoint: saved.basePoint,
+      insunits: saved.insunits,
+      insbase: saved.insbase,
+    };
+  });
+  const [showPasteSpecial, setShowPasteSpecial] = useState(false);
+  const [psMode, setPsMode] = useState<'original' | 'offset' | 'custom' | 'block'>('original');
+  const [psDx, setPsDx] = useState('0');
+  const [psDy, setPsDy] = useState('0');
+  const [psX, setPsX] = useState('0');
+  const [psY, setPsY] = useState('0');
+  const [psScale, setPsScale] = useState('1');
+  const [psRot, setPsRot] = useState('0');
+  const [psActiveLayer, setPsActiveLayer] = useState(false);
+  const [psScaleFromOrigin, setPsScaleFromOrigin] = useState(false);
+  const [hasIdbClip, setHasIdbClip] = useState(false);
+  const workspaceLoadedRef = useRef(false);
+  const userTouchedDocRef = useRef(false);
+
+  const syncClipFromDbRef = useRef<() => Promise<void>>(async () => {});
+
+  // Sync clipboard from IndexedDB on mount + across tabs via BroadcastChannel & localStorage events
+  useEffect(() => {
+    let alive = true;
+    const syncClipFromDb = async () => {
+      const saved = await loadCadClipboardDb();
+      if (!alive || saved.entities.length === 0) return;
+      if (!liveCadClipboard || (saved.copiedAt || 0) >= (liveCadClipboard.copiedAt || 0)) {
+        liveCadClipboard = saved;
+      }
+      setHasIdbClip(true);
+      setClipboardEnts(liveCadClipboard.entities);
+      setClipboardMeta({
+        layerColors: liveCadClipboard.layerColors,
+        sourceFile: liveCadClipboard.sourceFile,
+        basePoint: liveCadClipboard.basePoint,
+        insunits: liveCadClipboard.insunits,
+        insbase: liveCadClipboard.insbase,
+      });
+    };
+    syncClipFromDbRef.current = syncClipFromDb;
+    void syncClipFromDb();
+
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== CAD_CLIPBOARD_LOCAL_KEY) return;
+      void syncClipFromDb();
+    };
+    window.addEventListener('storage', onStorage);
+    const onFocus = () => { void syncClipFromDb(); };
+    window.addEventListener('focus', onFocus);
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel(CAD_SYNC_CHANNEL);
+        bc.onmessage = (ev) => {
+          if (ev.data?.type === 'clipboard-updated') void syncClipFromDb();
+        };
+      }
+    } catch {
+      bc = null;
+    }
+    return () => {
+      alive = false;
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onFocus);
+      try { bc?.close(); } catch { /* ignore */ }
+    };
+  }, []);
   const [findQuery, setFindQuery] = useState('');
+  const [propDx, setPropDx] = useState('1');
+  const [propDy, setPropDy] = useState('0');
+  const [propRot, setPropRot] = useState('45');
+  const [propScale, setPropScale] = useState('1.5');
   const [ctxMenu, setCtxMenu] = useState<{
     sx: number;
     sy: number;
@@ -685,7 +857,9 @@ export function AutoCadStudioScreen({
     wx: number;
     wy: number;
   } | null>(null);
-  const [ctxSub, setCtxSub] = useState<'recent' | 'order' | null>(null);
+  const [ctxSub, setCtxSub] = useState<'recent' | 'isolate' | 'basic' | 'clipboard' | 'aec' | null>(null);
+  const [ctxSub2, setCtxSub2] = useState<'order' | null>(null);
+  const [showObjectViewer, setShowObjectViewer] = useState(false);
   const [recentCmds, setRecentCmds] = useState<string[]>(['L', 'REC', 'C', 'TR', 'DAL']);
 
   const [draftStart, setDraftStart] = useState<{ x: number; y: number } | null>(null);
@@ -700,7 +874,7 @@ export function AutoCadStudioScreen({
   const cmdRef = useRef<HTMLInputElement | null>(null);
   const coordsSpanRef = useRef<HTMLSpanElement | null>(null);
   const scaleSpanRef = useRef<HTMLSpanElement | null>(null);
-  const lastCmdRef = useRef<string>('L');
+  const lastCmdRef = useRef<string>('');
 
   // Hot-path refs to keep pan, zoom, and pointermove at 60fps without React re-renders
   const FREE_MIN_SCALE = 1e-18;
@@ -886,8 +1060,11 @@ export function AutoCadStudioScreen({
         polarGuideRef.current = null;
         setTool('select');
         setShowCmdSuggest(false);
+        setShowPasteSpecial(false);
+        setShowObjectViewer(false);
         setCtxMenu(null);
         setCtxSub(null);
+        setCtxSub2(null);
         pushLog('*Cancel*');
       } else if (!inInput && (e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0) {
         e.preventDefault();
@@ -905,6 +1082,24 @@ export function AutoCadStudioScreen({
         e.preventDefault();
         setSelectedIds(entities.filter((x) => !hiddenLayers.has(x.layer)).map((x) => x.id));
         pushLog(`Selected all (${entities.length} objects).`);
+      } else if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
+        e.preventDefault();
+        copySelectionToClipboard(undefined, true);
+      } else if (!inInput && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        copySelectionToClipboard(cursorWorldRef.current, false);
+      } else if (!inInput && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        copySelectionToClipboard(undefined, false);
+      } else if (!inInput && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        pasteClipboardEntities({ mode: 'block' });
+      } else if (!inInput && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        pasteClipboardEntities({ mode: 'offset' });
+      } else if (!inInput && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        pasteClipboardEntities({ mode: 'original' });
       } else if (!inInput && (e.key === 'Enter' || e.key === ' ')) {
         if (tool === 'line' && draftStart) {
           e.preventDefault();
@@ -1093,35 +1288,387 @@ export function AutoCadStudioScreen({
     img.src = underlay.dataUrl;
   }, [underlay?.dataUrl]);
 
+  const snapshotCurrentTab = (): CadDrawingTab => ({
+    id: activeTabIdRef.current,
+    fileName,
+    entities,
+    layers,
+    layerColors,
+    hiddenLayers: Array.from(hiddenLayers),
+    activeLayer,
+    activeColor,
+    insunits: activeInsunits,
+    insbase: activeInsbase,
+    spaceFilter,
+    paperEntityCount,
+    pointStyle,
+    customBlocks,
+    underlay,
+    view: { ...viewRef.current },
+    workspaceMode,
+    undoStack,
+    redoStack,
+    selectedIds,
+    pdfBytes: pdfBytesRef.current,
+    pdfUrl,
+    dwgInfo,
+  });
+
+  const hydrateFromTab = (tab: CadDrawingTab) => {
+    setFileName(tab.fileName || 'Drawing1.dxf');
+    setEntities(tab.entities);
+    setLayers(tab.layers.length > 0 ? tab.layers : ['0']);
+    setLayerColors(tab.layerColors || {});
+    setHiddenLayers(new Set(tab.hiddenLayers || []));
+    setActiveLayer(tab.activeLayer || tab.layers[0] || '0');
+    setActiveColor(tab.activeColor || 'bylayer');
+    setActiveInsunits(tab.insunits);
+    setActiveInsbase(tab.insbase);
+    setSpaceFilter(tab.spaceFilter || 'model');
+    setPaperEntityCount(tab.paperEntityCount || 0);
+    setPointStyle(tab.pointStyle || DEFAULT_POINT_STYLE);
+    setCustomBlocks(tab.customBlocks || {});
+    setUnderlay(tab.underlay ?? null);
+    setWorkspaceMode(tab.workspaceMode || 'model');
+    setUndoStack(tab.undoStack || []);
+    setRedoStack(tab.redoStack || []);
+    setSelectedIds(tab.selectedIds || []);
+    pdfBytesRef.current = tab.pdfBytes ?? null;
+    setPdfUrl(tab.pdfUrl ?? null);
+    setDwgInfo(tab.dwgInfo ?? null);
+    setDraftStart(null);
+    setPolyDraft([]);
+    setMoveRef(null);
+    setAlignPts([]);
+    setCtxMenu(null);
+    setCtxSub(null);
+    setCtxSub2(null);
+    if (tab.view && Number.isFinite(tab.view.scale) && tab.view.scale > 0) {
+      viewRef.current = { ...tab.view };
+      window.setTimeout(() => scheduleDraw(), 15);
+    } else {
+      window.setTimeout(() => fitView(tab.entities, tab.underlay ?? null, tab.spaceFilter === 'all', new Set(tab.hiddenLayers || [])), 30);
+    }
+  };
+
+  const switchToTab = (targetId: string) => {
+    if (targetId === activeTabIdRef.current) return;
+    const snap = snapshotCurrentTab();
+    const updated = tabsRef.current.map((t) => (t.id === snap.id ? snap : t));
+    const target = updated.find((t) => t.id === targetId);
+    if (!target) return;
+    tabsRef.current = updated;
+    setTabs(updated);
+    activeTabIdRef.current = targetId;
+    setActiveTabId(targetId);
+    hydrateFromTab(target);
+    pushLog(`Switched tab: ${target.fileName} (${target.entities.length} objects).`);
+  };
+
+  const createBlankTab = (customName?: string): string => {
+    const snap = snapshotCurrentTab();
+    const updated = tabsRef.current.map((t) => (t.id === snap.id ? snap : t));
+    const usedNums = new Set(
+      updated
+        .map((t) => /^Drawing(\d+)\.dxf$/i.exec(t.fileName)?.[1])
+        .filter(Boolean)
+        .map((n) => parseInt(n!, 10))
+    );
+    let nextNum = 1;
+    while (usedNums.has(nextNum)) nextNum++;
+    const newId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const blankName = customName || `Drawing${nextNum}.dxf`;
+    const newTab: CadDrawingTab = {
+      id: newId,
+      fileName: blankName,
+      entities: [],
+      layers: ['0', 'WALLS', 'SURVEY_PTS', 'SURVEY_LBL'],
+      layerColors: { ...DEFAULT_LAYER_COLORS },
+      hiddenLayers: [],
+      activeLayer: '0',
+      activeColor: 'bylayer',
+      insunits: undefined,
+      insbase: undefined,
+      spaceFilter: 'model',
+      paperEntityCount: 0,
+      pointStyle: { ...DEFAULT_POINT_STYLE },
+      customBlocks: {},
+      underlay: null,
+      view: { scale: 34, offsetX: 0, offsetY: 0, originX: 0, originY: 0 },
+      workspaceMode: 'model',
+      undoStack: [],
+      redoStack: [],
+      selectedIds: [],
+      pdfBytes: null,
+      pdfUrl: null,
+      dwgInfo: null,
+    };
+    const nextTabs = [...updated, newTab];
+    tabsRef.current = nextTabs;
+    setTabs(nextTabs);
+    activeTabIdRef.current = newId;
+    setActiveTabId(newId);
+    userTouchedDocRef.current = true;
+    hydrateFromTab(newTab);
+    return newId;
+  };
+
+  const closeTab = (targetId: string) => {
+    const currentList = tabsRef.current.map((t) => (t.id === activeTabIdRef.current ? snapshotCurrentTab() : t));
+    if (currentList.length <= 1) {
+      // Closing the final tab clears to a clean blank Drawing1.dxf
+      const fresh: CadDrawingTab = {
+        ...currentList[0],
+        id: 'tab_1',
+        fileName: 'Drawing1.dxf',
+        entities: [],
+        layers: ['0', 'WALLS'],
+        layerColors: { ...DEFAULT_LAYER_COLORS },
+        hiddenLayers: [],
+        activeLayer: '0',
+        activeColor: 'bylayer',
+        insunits: undefined,
+        insbase: undefined,
+        spaceFilter: 'model',
+        paperEntityCount: 0,
+        pointStyle: { ...DEFAULT_POINT_STYLE },
+        underlay: null,
+        pdfBytes: null,
+        pdfUrl: null,
+        dwgInfo: null,
+        undoStack: [],
+        redoStack: [],
+        selectedIds: [],
+        view: { scale: 34, offsetX: 0, offsetY: 0, originX: 0, originY: 0 },
+        workspaceMode: 'model',
+      };
+      tabsRef.current = [fresh];
+      setTabs([fresh]);
+      activeTabIdRef.current = fresh.id;
+      setActiveTabId(fresh.id);
+      hydrateFromTab(fresh);
+      return;
+    }
+    const idx = currentList.findIndex((t) => t.id === targetId);
+    if (idx === -1) return;
+    const remaining = currentList.filter((t) => t.id !== targetId);
+    tabsRef.current = remaining;
+    setTabs(remaining);
+    if (targetId === activeTabIdRef.current) {
+      const nextTab = remaining[Math.min(idx, remaining.length - 1)];
+      activeTabIdRef.current = nextTab.id;
+      setActiveTabId(nextTab.id);
+      hydrateFromTab(nextTab);
+    }
+  };
+
+  // Restore user's last open AutoCAD workspace & ALL open tabs automatically when returning to the app!
   useEffect(() => {
-    const t = window.setTimeout(() => fitView(initialParsed.entities), 60);
-    return () => window.clearTimeout(t);
+    let alive = true;
+    const restore = async () => {
+      if (initialDxf || userTouchedDocRef.current) {
+        workspaceLoadedRef.current = true;
+        fitView(initialParsed.entities);
+        return;
+      }
+      const saved = await loadCadWorkspaceDb();
+      if (!alive || userTouchedDocRef.current) {
+        workspaceLoadedRef.current = true;
+        return;
+      }
+      if (saved && Array.isArray(saved.tabs) && saved.tabs.length > 0) {
+        const restoredTabs: CadDrawingTab[] = saved.tabs.map((st, idx) => ({
+          ...st,
+          id: st.id || `tab_${idx + 1}`,
+          layers: st.layers && st.layers.length > 0 ? st.layers : ['0'],
+          layerColors: st.layerColors || {},
+          hiddenLayers: st.hiddenLayers || [],
+          activeLayer: st.activeLayer || st.layers?.[0] || '0',
+          activeColor: st.activeColor || 'bylayer',
+          spaceFilter: st.spaceFilter || 'model',
+          paperEntityCount: st.paperEntityCount || 0,
+          pointStyle: st.pointStyle || DEFAULT_POINT_STYLE,
+          customBlocks: st.customBlocks || {},
+          underlay: st.underlay ?? null,
+          workspaceMode: st.workspaceMode || 'model',
+          undoStack: [],
+          redoStack: [],
+          selectedIds: [],
+          pdfBytes: null,
+          pdfUrl: null,
+          dwgInfo: null,
+        }));
+        const target = restoredTabs.find((t) => t.id === saved.activeTabId) || restoredTabs[0];
+        tabsRef.current = restoredTabs;
+        setTabs(restoredTabs);
+        activeTabIdRef.current = target.id;
+        setActiveTabId(target.id);
+        hydrateFromTab(target);
+        if (saved.lastCmd) lastCmdRef.current = saved.lastCmd;
+        if (Array.isArray(saved.recentCmds) && saved.recentCmds.length > 0) setRecentCmds(saved.recentCmds);
+        userTouchedDocRef.current = true;
+        pushLog(`Restored ${restoredTabs.length} open tab(s) — active: ${target.fileName} (${target.entities.length} objects).`);
+        onToast(`تم استرجاع ${restoredTabs.length > 1 ? `${restoredTabs.length} تبويبات مفتوحة` : `آخر شغل لك: ${target.fileName}`} (${target.entities.length.toLocaleString()} عنصر)`, 'info');
+      } else if (saved && (saved.entities.length > 0 || saved.underlay || saved.fileName !== 'Drawing1.dxf')) {
+        const singleTab: CadDrawingTab = {
+          id: 'tab_1',
+          fileName: saved.fileName || 'Drawing1.dxf',
+          entities: saved.entities,
+          layers: saved.layers.length > 0 ? saved.layers : ['0'],
+          layerColors: saved.layerColors || {},
+          hiddenLayers: saved.hiddenLayers || [],
+          activeLayer: saved.activeLayer || saved.layers[0] || '0',
+          activeColor: saved.activeColor || 'bylayer',
+          insunits: saved.insunits,
+          insbase: saved.insbase,
+          spaceFilter: saved.spaceFilter || 'model',
+          paperEntityCount: saved.paperEntityCount || 0,
+          pointStyle: saved.pointStyle || DEFAULT_POINT_STYLE,
+          customBlocks: saved.customBlocks || {},
+          underlay: saved.underlay ?? null,
+          view: saved.view,
+          workspaceMode: 'model',
+          undoStack: [],
+          redoStack: [],
+          selectedIds: [],
+          pdfBytes: null,
+          pdfUrl: null,
+          dwgInfo: null,
+        };
+        tabsRef.current = [singleTab];
+        setTabs([singleTab]);
+        activeTabIdRef.current = singleTab.id;
+        setActiveTabId(singleTab.id);
+        hydrateFromTab(singleTab);
+        if (saved.lastCmd) lastCmdRef.current = saved.lastCmd;
+        if (Array.isArray(saved.recentCmds) && saved.recentCmds.length > 0) setRecentCmds(saved.recentCmds);
+        userTouchedDocRef.current = true;
+        pushLog(`Restored last session: ${saved.fileName} (${saved.entities.length} objects).`);
+        onToast(`تم استرجاع آخر شغل لك: ${saved.fileName} (${saved.entities.length.toLocaleString()} عنصر)`, 'info');
+      } else {
+        fitView(initialParsed.entities);
+      }
+      workspaceLoadedRef.current = true;
+    };
+    const t = window.setTimeout(() => { void restore(); }, 40);
+    return () => { alive = false; window.clearTimeout(t); };
   }, []);
 
-  const applyParsedDxf = (p: ParsedDxf, name: string) => {
+  const persistWorkspaceNow = () => {
+    if (!workspaceLoadedRef.current) return;
+    const liveSnap = snapshotCurrentTab();
+    const mergedTabs = tabsRef.current.map((t) => (t.id === liveSnap.id ? liveSnap : t));
+    const savedTabs: SavedCadTab[] = mergedTabs.map((t) => ({
+      id: t.id,
+      fileName: t.fileName,
+      entities: t.entities,
+      layers: t.layers,
+      layerColors: t.layerColors,
+      hiddenLayers: t.hiddenLayers,
+      activeLayer: t.activeLayer,
+      activeColor: t.activeColor,
+      insunits: t.insunits,
+      insbase: t.insbase,
+      spaceFilter: t.spaceFilter,
+      paperEntityCount: t.paperEntityCount,
+      pointStyle: t.pointStyle,
+      customBlocks: t.customBlocks,
+      underlay: t.underlay,
+      view: t.view,
+      workspaceMode: t.workspaceMode,
+    }));
+    void saveCadWorkspaceDb({
+      fileName,
+      entities,
+      layers,
+      layerColors,
+      hiddenLayers: Array.from(hiddenLayers),
+      activeLayer,
+      activeColor,
+      insunits: activeInsunits,
+      insbase: activeInsbase,
+      spaceFilter,
+      paperEntityCount,
+      pointStyle,
+      customBlocks,
+      underlay,
+      view: { ...viewRef.current },
+      lastCmd: lastCmdRef.current,
+      recentCmds,
+      savedAt: Date.now(),
+      tabs: savedTabs,
+      activeTabId: activeTabIdRef.current,
+    });
+  };
+
+  useEffect(() => {
+    if (!workspaceLoadedRef.current) return;
+    const timer = window.setTimeout(persistWorkspaceNow, 450);
+    return () => window.clearTimeout(timer);
+  }, [tabs, activeTabId, fileName, entities, layers, layerColors, hiddenLayers, activeLayer, activeColor, activeInsunits, activeInsbase, spaceFilter, paperEntityCount, pointStyle, customBlocks, underlay, workspaceMode, recentCmds]);
+
+  useEffect(() => {
+    const flush = () => persistWorkspaceNow();
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    const onVis = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      flush();
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  });
+
+  const applyParsedDxf = (p: ParsedDxf, name: string, asOverlay = false) => {
+    userTouchedDocRef.current = true;
     setPdfUrl(null);
     setDwgInfo(null);
-    setUnderlay(null);
-    pdfBytesRef.current = null;
-    setSelectedIds([]);
-    setFileName(name);
-    setEntities(p.entities);
-    setUndoStack([]);
-    setRedoStack([]);
-    setLayers(p.layers);
-    setActiveLayer(p.layers[0] || '0');
-    const hiddenSet = new Set(p.hiddenLayers || []);
-    setHiddenLayers(hiddenSet);
-    const nextFilter: 'model' | 'all' = p.modelCount === 0 && p.paperCount > 0 ? 'all' : 'model';
-    setSpaceFilter(nextFilter);
-    setPaperEntityCount(p.paperCount || 0);
-    setLayerColors(() => {
-      const next: Record<string, string> = {};
-      p.layers.forEach((l, i) => {
-        next[l] = p.layerColors?.[l] || DEFAULT_LAYER_COLORS[l] || LAYER_PALETTE[i % LAYER_PALETTE.length];
+    if (!asOverlay) {
+      setUnderlay(null);
+      pdfBytesRef.current = null;
+      setEntities(p.entities);
+      setUndoStack([]);
+      setRedoStack([]);
+      setLayers(p.layers);
+      setActiveLayer(p.layers[0] || '0');
+      setHiddenLayers(new Set(p.hiddenLayers || []));
+      setActiveInsunits(p.insunits);
+      setActiveInsbase(p.insbase);
+      setLayerColors(() => {
+        const next: Record<string, string> = {};
+        p.layers.forEach((l, i) => {
+          next[l] = p.layerColors?.[l] || DEFAULT_LAYER_COLORS[l] || LAYER_PALETTE[i % LAYER_PALETTE.length];
+        });
+        return next;
       });
-      return next;
-    });
+    } else {
+      // Exact 1:1 overlay: NEVER silently rescale by $INSUNITS headers (survey DXF/DWG files often have mismatched mm/m headers while sharing exact meter coordinates)
+      const incoming = spaceFilter === 'model'
+        ? p.entities.map((e) => (e.isPaperSpace ? { ...e, isPaperSpace: false } : e))
+        : p.entities;
+      commitEntities([...entities, ...incoming]);
+      setLayers((prev) => Array.from(new Set([...prev, ...p.layers])));
+      setLayerColors((prev) => {
+        const next = { ...prev };
+        p.layers.forEach((l, i) => {
+          if (!next[l]) next[l] = p.layerColors?.[l] || DEFAULT_LAYER_COLORS[l] || LAYER_PALETTE[(layers.length + i) % LAYER_PALETTE.length];
+        });
+        return next;
+      });
+      if (p.insunits && activeInsunits && p.insunits !== activeInsunits) {
+        pushLog(`Overlay note: kept exact 1:1 coordinates (source header=${getUnitShortLabel(p.insunits) || p.insunits}, target header=${getUnitShortLabel(activeInsunits) || activeInsunits}).`);
+      }
+    }
+    setSelectedIds([]);
+    if (!asOverlay) setFileName(name);
+    const hiddenSet = asOverlay ? hiddenLayers : new Set(p.hiddenLayers || []);
+    const nextFilter: 'model' | 'all' = asOverlay
+      ? (spaceFilter === 'all' ? 'all' : 'model')
+      : (p.modelCount === 0 && p.paperCount > 0 ? 'all' : 'model');
+    setSpaceFilter(nextFilter);
+    setPaperEntityCount(asOverlay ? paperEntityCount + (p.paperCount || 0) : p.paperCount || 0);
     if (p.pdmode !== undefined && PTYPE_OPTIONS.some((o) => o.pdmode === p.pdmode)) {
       setPointStyle((prev) => ({
         pdmode: p.pdmode!,
@@ -1134,9 +1681,11 @@ export function AutoCadStudioScreen({
     }
     const blkInfo = p.expandedInserts > 0 ? `, ${p.expandedInserts} blocks` : '';
     const spaceInfo = p.paperCount > 0 ? `, ${p.paperCount} layout` : '';
-    pushLog(`Opened: ${name} (${p.entities.length} entities, ${p.layers.length} layers${blkInfo}${spaceInfo})`);
+    pushLog(`${asOverlay ? 'Overlaid' : 'Opened'}: ${name} (${p.entities.length} entities, ${p.layers.length} layers${blkInfo}${spaceInfo}${p.insunits ? `, units=${getUnitShortLabel(p.insunits) || p.insunits}` : ''})`);
     p.warnings.forEach((w) => pushLog(`Note: ${w}`));
-    window.setTimeout(() => fitView(p.entities, null, nextFilter === 'all', hiddenSet), 50);
+    if (!asOverlay) {
+      window.setTimeout(() => fitView(p.entities, null, nextFilter === 'all', hiddenSet), 50);
+    }
   };
 
   const loadDxfContent = (content: string, name: string) => {
@@ -2018,6 +2567,7 @@ export function AutoCadStudioScreen({
     if (button !== 2 && ctxMenu) {
       setCtxMenu(null);
       setCtxSub(null);
+      setCtxSub2(null);
     }
 
     const findHit = (rx: number, ry: number) => {
@@ -2066,8 +2616,10 @@ export function AutoCadStudioScreen({
       }
 
       setCtxSub(null);
+      setCtxSub2(null);
       setShowColorPopover(false);
       setShowCmdSuggest(false);
+      void syncClipFromDbRef.current();
       setCtxMenu({ sx, sy, mode, wx: wp.x, wy: wp.y });
       return;
     }
@@ -2866,6 +3418,371 @@ export function AutoCadStudioScreen({
     performClickAt(sx, sy, 'mouse', -1, rect.left + sx, rect.top + sy, button, false);
   };
 
+  const copySelectionToClipboard = (basePoint?: { x: number; y: number }, cutAfter = false) => {
+    if (selectedIds.length === 0) {
+      onToast('حدد عنصر واحد على الأقل الأول', 'info');
+      pushLog(`${cutAfter ? 'CUTCLIP' : 'COPYCLIP'}: Select object(s) first.`);
+      return;
+    }
+    const selSet = new Set(selectedIds);
+    const copied = entities.filter((e) => selSet.has(e.id));
+    if (copied.length === 0) return;
+    const usedColors: Record<string, string> = {};
+    copied.forEach((e) => {
+      if (e.layer && layerColors[e.layer]) usedColors[e.layer] = layerColors[e.layer];
+    });
+    const cbBounds = computeBounds(copied, { includePaperSpace: true });
+    const centerPt = { x: (cbBounds.minX + cbBounds.maxX) / 2, y: (cbBounds.minY + cbBounds.maxY) / 2 };
+    const bp = basePoint && Number.isFinite(basePoint.x) && Number.isFinite(basePoint.y) ? basePoint : undefined;
+    const payload = {
+      entities: copied,
+      layerColors: usedColors,
+      sourceFile: fileName,
+      basePoint: bp,
+      insunits: activeInsunits,
+      insbase: activeInsbase,
+      copiedAt: Date.now(),
+    };
+    liveCadClipboard = payload;
+    setHasIdbClip(true);
+    setClipboardEnts(copied);
+    setClipboardMeta({
+      layerColors: usedColors,
+      sourceFile: fileName,
+      basePoint: bp,
+      insunits: activeInsunits,
+      insbase: activeInsbase,
+    });
+    void saveCadClipboardDb(payload);
+    if (cutAfter) {
+      commitEntities(entities.filter((x) => !selSet.has(x.id)));
+      setSelectedIds([]);
+    }
+    const refPt = bp || centerPt;
+    const unitLbl = getUnitShortLabel(activeInsunits);
+    onToast(
+      `تم ${cutAfter ? 'قص' : 'نسخ'} ${copied.length.toLocaleString()} عنصر (${refPt.x.toFixed(2)}, ${refPt.y.toFixed(2)}${unitLbl ? ` · ${unitLbl}` : ''})`,
+      'success'
+    );
+    pushLog(`${cutAfter ? 'CUTCLIP' : bp ? 'COPYBASE' : 'COPYCLIP'}: ${cutAfter ? 'Cut' : 'Copied'} ${copied.length} object(s) from ${fileName} (ref ${refPt.x.toFixed(3)}, ${refPt.y.toFixed(3)}${unitLbl ? `, unit=${unitLbl}` : ''}).`);
+  };
+
+  const getClipboardData = () => {
+    if (liveCadClipboard && liveCadClipboard.entities.length > 0) {
+      return {
+        ents: liveCadClipboard.entities,
+        colors: liveCadClipboard.layerColors,
+        file: liveCadClipboard.sourceFile,
+        basePoint: liveCadClipboard.basePoint,
+        insunits: liveCadClipboard.insunits,
+        insbase: liveCadClipboard.insbase,
+      };
+    }
+    if (clipboardEnts.length > 0) {
+      return {
+        ents: clipboardEnts,
+        colors: clipboardMeta.layerColors,
+        file: clipboardMeta.sourceFile,
+        basePoint: clipboardMeta.basePoint,
+        insunits: clipboardMeta.insunits,
+        insbase: clipboardMeta.insbase,
+      };
+    }
+    const saved = readSavedCadClipboard();
+    if (saved.entities.length > 0) {
+      liveCadClipboard = saved;
+      setClipboardEnts(saved.entities);
+      setClipboardMeta({
+        layerColors: saved.layerColors,
+        sourceFile: saved.sourceFile,
+        basePoint: saved.basePoint,
+        insunits: saved.insunits,
+        insbase: saved.insbase,
+      });
+    }
+    return {
+      ents: saved.entities,
+      colors: saved.layerColors,
+      file: saved.sourceFile,
+      basePoint: saved.basePoint,
+      insunits: saved.insunits,
+      insbase: saved.insbase,
+    };
+  };
+
+  const executePasteWithData = (
+    srcData: {
+      ents: DxfEntity[];
+      colors: Record<string, string>;
+      file: string;
+      basePoint?: { x: number; y: number };
+      insunits?: number;
+      insbase?: { x: number; y: number };
+    },
+    opts: {
+      mode: 'offset' | 'original' | 'point' | 'block' | 'special';
+      targetPt?: { x: number; y: number };
+      dx?: number;
+      dy?: number;
+      scale?: number;
+      rot?: number;
+      useActiveLayer?: boolean;
+      scaleFromOrigin?: boolean;
+    }
+  ) => {
+    const { ents: srcEnts, colors: srcColors, file: srcFile, basePoint, insunits: srcUnits } = srcData;
+    if (srcEnts.length === 0) {
+      onToast('الحافظة فارغة — حدد عناصر واعمل نسخ الأول', 'info');
+      pushLog('PASTE: Clipboard is empty.');
+      return;
+    }
+
+    // Strict 1:1 exact world coordinates by default! NEVER silently multiply by $INSUNITS headers
+    // (real survey DXF/DWG files routinely have mismatched mm/m headers while sharing exact meter coordinates).
+    const scaleVal = opts.scale && Number.isFinite(opts.scale) && opts.scale > 0 ? opts.scale : 1;
+    const rotDeg = opts.rot && Number.isFinite(opts.rot) ? opts.rot : 0;
+    const useOriginScale = Boolean(opts.scaleFromOrigin && Math.abs(scaleVal - 1) > 1e-9);
+
+    const originScaledSrc = useOriginScale
+      ? srcEnts.map((e) => scaleEntityFromOrigin(e, scaleVal))
+      : srcEnts;
+
+    const srcBounds = computeBounds(originScaledSrc, { includePaperSpace: true });
+    const srcCenter = { x: (srcBounds.minX + srcBounds.maxX) / 2, y: (srcBounds.minY + srcBounds.maxY) / 2 };
+    const ref = basePoint
+      ? (useOriginScale ? { x: basePoint.x * scaleVal, y: basePoint.y * scaleVal } : basePoint)
+      : srcCenter;
+
+    let dx = 0;
+    let dy = 0;
+    if (opts.mode === 'offset') {
+      if (opts.targetPt && basePoint) {
+        dx = opts.targetPt.x - ref.x;
+        dy = opts.targetPt.y - ref.y;
+      } else if (opts.targetPt) {
+        dx = opts.targetPt.x - srcCenter.x;
+        dy = opts.targetPt.y - srcCenter.y;
+      } else {
+        dx = 1;
+        dy = 1;
+      }
+    } else if (opts.mode === 'block') {
+      if (opts.targetPt) {
+        dx = opts.targetPt.x - ref.x;
+        dy = opts.targetPt.y - ref.y;
+      } else {
+        dx = 1;
+        dy = 1;
+      }
+    } else if (opts.mode === 'point' && opts.targetPt) {
+      dx = opts.targetPt.x - ref.x;
+      dy = opts.targetPt.y - ref.y;
+    } else if (opts.mode === 'special') {
+      dx = opts.dx ?? 0;
+      dy = opts.dy ?? 0;
+    }
+
+    const ensureModelVisible = spaceFilter === 'model';
+    const pasted = originScaledSrc.map((e) => {
+      let item = cloneEntityWithId(e, 0, 0, opts.mode === 'original' ? 'po' : opts.mode === 'block' ? 'pb' : 'pa');
+      if (ensureModelVisible && item.isPaperSpace) item = { ...item, isPaperSpace: false };
+      if (opts.useActiveLayer) item = { ...item, layer: activeLayer };
+      if (!useOriginScale && Math.abs(scaleVal - 1) > 1e-9) item = scaleEntity(item, scaleVal);
+      if (Math.abs(rotDeg) > 1e-9) item = rotateEntity(item, rotDeg);
+      if (Math.abs(dx) > 1e-12 || Math.abs(dy) > 1e-12) item = translateEntity(item, dx, dy);
+      return item;
+    });
+
+    if (opts.mode === 'block') {
+      const blkName = `BLK_${Object.keys(customBlocks).length + 1}`;
+      const normalized = originScaledSrc.map((e) => {
+        const c = cloneEntityWithId(e, -ref.x, -ref.y, 'bl');
+        return ensureModelVisible && c.isPaperSpace ? { ...c, isPaperSpace: false } : c;
+      });
+      setCustomBlocks((prev) => ({ ...prev, [blkName]: normalized }));
+      setActiveBlock(blkName);
+      pushLog(`PASTEBLOCK: Saved block "${blkName}" (${normalized.length} objects) and inserted.`);
+      onToast(`تم اللصق كبلوك: ${blkName} (${pasted.length} عنصر)`, 'success');
+    }
+
+    const missingLayers: string[] = [];
+    const pastedLayerSet = new Set<string>();
+    pasted.forEach((e) => {
+      if (e.layer) {
+        pastedLayerSet.add(e.layer);
+        if (!layers.includes(e.layer) && !missingLayers.includes(e.layer)) missingLayers.push(e.layer);
+      }
+    });
+    if (missingLayers.length > 0) {
+      setLayers((prev) => Array.from(new Set([...prev, ...missingLayers])));
+      setLayerColors((prev) => {
+        const next = { ...prev };
+        missingLayers.forEach((l, i) => {
+          if (!next[l]) next[l] = srcColors[l] || DEFAULT_LAYER_COLORS[l] || LAYER_PALETTE[(layers.length + i) % LAYER_PALETTE.length];
+        });
+        return next;
+      });
+    }
+    if (Array.from(pastedLayerSet).some((l) => hiddenLayers.has(l))) {
+      setHiddenLayers((prev) => {
+        const next = new Set(prev);
+        pastedLayerSet.forEach((l) => next.delete(l));
+        return next;
+      });
+    }
+
+    const hasPastedPoints = pasted.some((e) => e.type === 'POINT');
+    if (hasPastedPoints && pointStyle.pdmode === 1) {
+      // Ensure pasted survey points are NEVER invisible if target DXF header set $PDMODE=1 (None)
+      setPointStyle((prev) => ({ ...prev, pdmode: 3 }));
+    }
+
+    const existingEnts = entities;
+    const wasEmpty = existingEnts.length === 0;
+    const dstBounds = !wasEmpty ? computeBounds(existingEnts, { includePaperSpace: spaceFilter === 'all', hiddenLayers }) : null;
+    commitEntities([...existingEnts, ...pasted]);
+    setSelectedIds(pasted.map((e) => e.id));
+    window.setTimeout(() => scheduleDraw(), 0);
+
+    if (opts.mode === 'original' || (opts.mode === 'special' && dx === 0 && dy === 0)) {
+      const pb = computeBounds(pasted, { includePaperSpace: true });
+      const midX = (pb.minX + pb.maxX) / 2;
+      const midY = (pb.minY + pb.maxY) / 2;
+      const cw = canvasSizeRef.current.w || 900;
+      const ch = canvasSizeRef.current.h || 520;
+      const v = viewRef.current;
+      const pMinSX = cw / 2 + (pb.minX - v.originX) * v.scale + v.offsetX;
+      const pMaxSX = cw / 2 + (pb.maxX - v.originX) * v.scale + v.offsetX;
+      const pMinSY = ch / 2 - (pb.maxY - v.originY) * v.scale + v.offsetY;
+      const pMaxSY = ch / 2 - (pb.minY - v.originY) * v.scale + v.offsetY;
+      const isOffscreen = pMaxSX < 10 || pMinSX > cw - 10 || pMaxSY < 10 || pMinSY > ch - 10;
+      // Immediately center on the pasted points/entities if they landed outside the current view!
+      if (wasEmpty || isOffscreen) {
+        window.setTimeout(() => fitView(pasted, null, true), 30);
+      }
+
+      let overlapNote = '';
+      if (dstBounds) {
+        const overlaps =
+          pb.minX <= dstBounds.maxX && pb.maxX >= dstBounds.minX &&
+          pb.minY <= dstBounds.maxY && pb.maxY >= dstBounds.minY;
+        const dMidX = (dstBounds.minX + dstBounds.maxX) / 2;
+        const dMidY = (dstBounds.minY + dstBounds.maxY) / 2;
+        const dist = Math.hypot(midX - dMidX, midY - dMidY);
+        if (overlaps) {
+          overlapNote = ' · تطابق على نفس الإحداثيات';
+        } else {
+          const srcToM = getUnitScaleToMeters(srcUnits);
+          const dstToM = getUnitScaleToMeters(activeInsunits);
+          const suggestedRatio = srcToM && dstToM && srcUnits !== activeInsunits ? srcToM / dstToM : 1;
+          const scaledMidX = midX * suggestedRatio;
+          const scaledMidY = midY * suggestedRatio;
+          const scaledDist = Math.hypot(scaledMidX - dMidX, scaledMidY - dMidY);
+          if (Math.abs(suggestedRatio - 1) > 1e-6 && scaledDist < dist * 0.2) {
+            overlapNote = ` · فرق المركزين ${dist.toFixed(1)} — لو إحدى اللوحتين بوحدة مختلفة (${getUnitShortLabel(srcUnits)}/${getUnitShortLabel(activeInsunits)}) افتح Paste Special واختر ×${suggestedRatio}`;
+          } else {
+            overlapNote = ` · فرق المركزين ${dist.toFixed(2)}`;
+          }
+        }
+      }
+
+      const fromNote = srcFile && srcFile !== fileName ? ` من ${srcFile}` : '';
+      const scaleNote = useOriginScale ? ` · مقياس وحدة ×${scaleVal}` : '';
+      onToast(
+        `تم لصق ${pasted.length.toLocaleString()} عنصر فوراً في مكانها الأصلي (1:1)${fromNote}${scaleNote}${overlapNote} (${midX.toFixed(2)}, ${midY.toFixed(2)})`,
+        'success'
+      );
+      pushLog(`PASTEORIG (Ctrl+B): Pasted ${pasted.length} object(s)${fromNote}${scaleNote} at exact 1:1 coordinates (${midX.toFixed(3)}, ${midY.toFixed(3)})${overlapNote}.`);
+    } else if (opts.mode !== 'block') {
+      pushLog(`PASTE: Inserted ${pasted.length} object(s).`);
+      onToast(`تم لصق ${pasted.length} عنصر`, 'success');
+    }
+  };
+
+  const pasteClipboardEntities = (opts: {
+    mode: 'offset' | 'original' | 'point' | 'block' | 'special';
+    targetPt?: { x: number; y: number };
+    dx?: number;
+    dy?: number;
+    scale?: number;
+    rot?: number;
+    useActiveLayer?: boolean;
+    scaleFromOrigin?: boolean;
+  }) => {
+    const syncData = getClipboardData();
+    if (syncData.ents.length > 0) {
+      executePasteWithData(syncData, opts);
+      return;
+    }
+    // Async fallback for huge drawings stored exclusively in IndexedDB (>2.5 MB)
+    void (async () => {
+      const dbData = await loadCadClipboardDb();
+      if (dbData.entities.length === 0) {
+        onToast('الحافظة فارغة — حدد عناصر واعمل نسخ الأول', 'info');
+        pushLog('PASTE: Clipboard is empty.');
+        return;
+      }
+      setHasIdbClip(true);
+      setClipboardEnts(dbData.entities);
+      setClipboardMeta({
+        layerColors: dbData.layerColors,
+        sourceFile: dbData.sourceFile,
+        basePoint: dbData.basePoint,
+        insunits: dbData.insunits,
+        insbase: dbData.insbase,
+      });
+      executePasteWithData(
+        {
+          ents: dbData.entities,
+          colors: dbData.layerColors,
+          file: dbData.sourceFile,
+          basePoint: dbData.basePoint,
+          insunits: dbData.insunits,
+          insbase: dbData.insbase,
+        },
+        opts
+      );
+    })();
+  };
+
+  const pasteAsHyperlink = async (targetPt?: { x: number; y: number }) => {
+    const { ents: srcEnts, file: srcFile } = getClipboardData();
+    let linkText = '';
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt && txt.trim()) linkText = txt.trim();
+    } catch {
+      /* clipboard permission unavailable */
+    }
+    if (!linkText) {
+      if (srcEnts.length === 0) {
+        onToast('مفيش رابط أو عناصر منسوخة في الحافظة', 'info');
+        pushLog('PASTEHYPERLINK: Clipboard empty.');
+        return;
+      }
+      const b = computeBounds(srcEnts, { includePaperSpace: true });
+      const cx = ((b.minX + b.maxX) / 2).toFixed(2);
+      const cy = ((b.minY + b.maxY) / 2).toFixed(2);
+      linkText = `${srcFile || 'Drawing'} (${cx}, ${cy})`;
+    }
+    const pt = targetPt || { x: viewRef.current.originX, y: viewRef.current.originY };
+    const h = Math.max(0.25, 14 / Math.max(1e-9, viewRef.current.scale));
+    const linkEnt: DxfEntity = {
+      id: nextCadId('hl'),
+      type: 'TEXT',
+      layer: activeLayer,
+      color: '#38bdf8',
+      x: pt.x,
+      y: pt.y,
+      h,
+      text: `🔗 ${linkText}`,
+    };
+    commitEntities([...entities, linkEnt]);
+    setSelectedIds([linkEnt.id]);
+    onToast(`تم اللصق كرابط: ${linkText}`, 'success');
+    pushLog(`PASTEHYPERLINK: Inserted link "${linkText}".`);
+  };
+
   const executeCommand = (rawCmd: string) => {
     const raw = rawCmd.trim();
     setCmdInput('');
@@ -2884,7 +3801,7 @@ export function AutoCadStudioScreen({
         commitEntities([...entities, { id: nextCadId('pl'), type: 'POLYLINE', layer: activeLayer, closed: false, points: polyDraft }]);
         setPolyDraft([]);
         pushLog('POLYLINE completed.');
-      } else {
+      } else if (lastCmdRef.current) {
         executeCommand(lastCmdRef.current);
       }
       return;
@@ -2942,7 +3859,13 @@ export function AutoCadStudioScreen({
       s ? parseCadCoordinate(s, base, cursorWorldRef.current) : null;
 
     pushLog(`Command: ${raw}`);
-    if (cmd && cmd !== 'HELP' && cmd !== 'U' && cmd !== 'UNDO' && cmd !== 'REDO') {
+    const nonRepeat = new Set([
+      'HELP', 'U', 'UNDO', 'REDO', 'PASTECLIP', 'PASTE', 'PASTEORIG', 'PCAL',
+      'PASTECALIBRATE', 'PASTEALIGN', 'PASTEORIGINAL', 'PORIG', 'PASTEBLOCK',
+      'PASTEHYPERLINK', 'COPYBASE', 'COPYCLIP', 'CUTCLIP', 'CB', 'SAVE', 'EXPORT',
+    ]);
+    if (cmd && !nonRepeat.has(cmd)) {
+      lastCmdRef.current = cmd;
       setRecentCmds((prev) => [cmd, ...prev.filter((c) => c !== cmd)].slice(0, 6));
     }
 
@@ -3183,7 +4106,17 @@ export function AutoCadStudioScreen({
     else if (cmd === 'LAYOUT') { setWorkspaceMode('layout'); }
     else if (cmd === 'MODEL') { setWorkspaceMode('model'); }
     else if (cmd === 'LAYER' || cmd === 'LA') { setRibbonTab('layers'); }
-    else if (cmd === 'NEW') { commitEntities([]); setSelectedIds([]); setFileName('Drawing1.dxf'); }
+    else if (cmd === 'NEW') {
+      userTouchedDocRef.current = true;
+      commitEntities([]);
+      setSelectedIds([]);
+      setFileName('Drawing1.dxf');
+      setActiveInsunits(undefined);
+      setActiveInsbase(undefined);
+      setUnderlay(null);
+      pdfBytesRef.current = null;
+      void clearCadWorkspaceDb();
+    }
     else if (cmd === 'SAVE') { saveDxfToPhone(); }
     else if (cmd === 'PNG') { savePngToPhone(); }
     else if (cmd === 'COLOR' || cmd === 'COL') {
@@ -3215,21 +4148,26 @@ export function AutoCadStudioScreen({
     } else if (cmd === 'LAYOFF' || cmd === 'LO') {
       setTool('layoff');
       pushLog('LAYOFF: Click an object to hide its layer.');
-    } else if (cmd === 'COPYBASE' || cmd === 'CB') {
-      if (selectedIds.length > 0) {
-        const selSet = new Set(selectedIds);
-        const copied = entities.filter((e) => selSet.has(e.id));
-        setClipboardEnts(copied);
-        onToast(`تم نسخ ${copied.length} عنصر للحافظة`, 'success');
-        pushLog(`COPYBASE: Copied ${copied.length} object(s). Type PASTE to insert.`);
-      } else pushLog('COPYBASE: Select object(s) first.');
-    } else if (cmd === 'PASTECLIP' || cmd === 'PASTE') {
-      if (clipboardEnts.length > 0) {
-        const pasted = clipboardEnts.map((e) => cloneEntityWithId(e, 1, 1, 'pa'));
-        commitEntities([...entities, ...pasted]);
-        setSelectedIds(pasted.map((e) => e.id));
-        pushLog(`PASTECLIP: Pasted ${pasted.length} object(s).`);
-      } else pushLog('PASTECLIP: Clipboard empty. Select objects and run COPYBASE first.');
+    } else if (cmd === 'COPYBASE' || cmd === 'CB' || cmd === 'COPYCLIP') {
+      copySelectionToClipboard(cmd === 'COPYBASE' || cmd === 'CB' ? cursorWorldRef.current : undefined, false);
+    } else if (cmd === 'CUTCLIP') {
+      copySelectionToClipboard(undefined, true);
+    } else if (cmd === 'PASTEBLOCK') {
+      pasteClipboardEntities({ mode: 'block' });
+    } else if (cmd === 'PASTEHYPERLINK') {
+      void pasteAsHyperlink(cursorWorldRef.current);
+    } else if (
+      cmd === 'PASTECLIP' ||
+      cmd === 'PASTE' ||
+      cmd === 'PASTEORIG' ||
+      cmd === 'PASTECALIBRATE' ||
+      cmd === 'PASTEALIGN' ||
+      cmd === 'PASTEORIGINAL' ||
+      cmd === 'PORIG' ||
+      cmd === 'PCAL'
+    ) {
+      const isOrig = cmd !== 'PASTECLIP' && cmd !== 'PASTE';
+      pasteClipboardEntities({ mode: isOrig ? 'original' : 'offset' });
     } else if (cmd === 'FIND' || cmd === 'FI') {
       const q = (parts.slice(1).join(' ') || findQuery).trim().toLowerCase();
       if (!q) { pushLog('FIND: Type FIND <word> to search text objects.'); }
@@ -3266,7 +4204,7 @@ export function AutoCadStudioScreen({
     } else if (cmd === 'OOPS') {
       undo();
     } else if (cmd === 'HELP') {
-      pushLog('Commands: L, PL, XL, RAY, SPL, REC, SO (SOLID), C, A, EL, POL, DO, REVCLOUD, PO, PTYPE, DIV, ME, T, MT, LE, DLI, DAL, DCO, DRA, DDI, DAN, TB, ID, LI, I, H, TR, EX, F, CHA, BR, J, LEN, MA, COL (COLOR), PR (PROPERTIES), SBL (SETBYLAYER), CB (COPYBASE), PASTE, FIND, ED, REV, FLAT, OOPS, LO (LAYOFF), AR, ARP, X, AL, M, CO, O, S, RO, SC, MI, PE, OV, PU, QS, SS, ISO, UNISO, E, ALL, DI, AA, XYZ, Z, RE, U, REDO, LA, LAYOUT, MODEL, OPEN, SAVE, EXPORT, PLOT, PDF, SVG, PNG');
+      pushLog('Commands: L, PL, XL, RAY, SPL, REC, SO (SOLID), C, A, EL, POL, DO, REVCLOUD, PO, PTYPE, DIV, ME, T, MT, LE, DLI, DAL, DCO, DRA, DDI, DAN, TB, ID, LI, I, H, TR, EX, F, CHA, BR, J, LEN, MA, COL (COLOR), PR (PROPERTIES), SBL (SETBYLAYER), CB (COPYBASE), PASTE, PCAL (PASTEORIG), FIND, ED, REV, FLAT, OOPS, LO (LAYOFF), AR, ARP, X, AL, M, CO, O, S, RO, SC, MI, PE, OV, PU, QS, SS, ISO, UNISO, E, ALL, DI, AA, XYZ, Z, RE, U, REDO, LA, LAYOUT, MODEL, OPEN, SAVE, EXPORT, PLOT, PDF, SVG, PNG');
     } else {
       pushLog(`Unknown command "${cmd}". Type HELP or pick from list.`);
     }
@@ -3394,17 +4332,23 @@ export function AutoCadStudioScreen({
     const ext = file.name.split('.').pop()?.toUpperCase() || '';
     const isImage = file.type.startsWith('image/') || ['PNG', 'JPG', 'JPEG', 'WEBP', 'BMP', 'GIF'].includes(ext);
     const isTextCoords = ['CSV', 'TXT', 'XYZ', 'PNEZ', 'PNEZD', 'PTS', 'DAT'].includes(ext);
+    const wantsNewTab = openInNewTabRef.current;
+    openInNewTabRef.current = false;
+    // Open side by side in a new tab automatically if user clicked "+ فتح في تبويب" OR current tab already has user work!
+    if (!openAsOverlay && (wantsNewTab || (userTouchedDocRef.current && (entities.length > 0 || Boolean(underlay))))) {
+      createBlankTab(file.name);
+    }
     setImportBusy(true);
     try {
       if (ext === 'DXF') {
         const buffer = await file.arrayBuffer();
         const parsed = parseDxfBuffer(buffer);
-        applyParsedDxf(parsed, file.name);
+        applyParsedDxf(parsed, file.name, openAsOverlay);
         if (file.size <= 220000) {
           const text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
           onAddCadFile({ id: String(Date.now()), name: file.name, ext: 'DXF', size: file.size, addedAt: new Date().toISOString(), content: text });
         }
-        onToast(`تم فتح لوحة ${file.name} (${parsed.entities.length.toLocaleString()} عنصر · ${parsed.layers.length} طبقة).`, 'success');
+        onToast(`تم ${openAsOverlay ? 'دمج' : 'فتح'} لوحة ${file.name} (${parsed.entities.length.toLocaleString()} عنصر · ${parsed.layers.length} طبقة).`, 'success');
       } else if (ext === 'SVG') {
         const text = await file.text();
         const parsed = parseSvgToEntities(text);
@@ -3491,23 +4435,32 @@ export function AutoCadStudioScreen({
           const parsed = await parseDwgBuffer(buffer, file.name);
           setPdfUrl(null);
           setDwgInfo(null);
+          userTouchedDocRef.current = true;
           if (!openAsOverlay) {
             setUnderlay(null);
             pdfBytesRef.current = null;
             setEntities(parsed.entities);
             applyLayersFromImport(parsed.layers, parsed.layerColors, parsed.hiddenLayers);
+            setActiveInsunits(parsed.insunits);
+            setActiveInsbase(parsed.insbase);
             setUndoStack([]);
             setRedoStack([]);
           } else {
-            commitEntities([...entities, ...parsed.entities]);
+            // Exact 1:1 DWG overlay: NEVER silently rescale by $INSUNITS headers
+            const incoming = spaceFilter === 'model'
+              ? parsed.entities.map((e) => (e.isPaperSpace ? { ...e, isPaperSpace: false } : e))
+              : parsed.entities;
+            commitEntities([...entities, ...incoming]);
             setLayers((prev) => Array.from(new Set([...prev, ...parsed.layers])));
             if (parsed.layerColors) {
               setLayerColors((prev) => ({ ...parsed.layerColors, ...prev }));
             }
           }
-          const nextFilter: 'model' | 'all' = parsed.modelCount === 0 && parsed.paperCount > 0 ? 'all' : 'model';
+          const nextFilter: 'model' | 'all' = openAsOverlay
+            ? (spaceFilter === 'all' ? 'all' : 'model')
+            : (parsed.modelCount === 0 && parsed.paperCount > 0 ? 'all' : 'model');
           setSpaceFilter(nextFilter);
-          setPaperEntityCount(parsed.paperCount || 0);
+          setPaperEntityCount(openAsOverlay ? paperEntityCount + (parsed.paperCount || 0) : parsed.paperCount || 0);
           if (parsed.pdmode !== undefined && PTYPE_OPTIONS.some((o) => o.pdmode === parsed.pdmode)) {
             setPointStyle((prev) => ({
               pdmode: parsed.pdmode!,
@@ -3564,7 +4517,31 @@ export function AutoCadStudioScreen({
     <button
       key={id}
       type="button"
-      onClick={() => { setTool(id); setDraftStart(null); setPolyDraft([]); setMoveRef(null); }}
+      onClick={() => {
+        setTool(id);
+        setDraftStart(null);
+        setPolyDraft([]);
+        setMoveRef(null);
+        const toolCmdMap: Partial<Record<CadTool, string>> = {
+          line: 'L', polyline: 'PL', xline: 'XL', ray: 'RAY', spline: 'SPL',
+          rect: 'REC', solid: 'SO', circle: 'C', arc: 'A', ellipse: 'EL',
+          polygon: 'POL', donut: 'DO', revcloud: 'REVCLOUD', point: 'PO',
+          text: 'T', mtext: 'MT', leader: 'LE', dim: 'DAL', dimlinear: 'DLI',
+          dimcontinue: 'DCO', dimradius: 'DRA', dimdiameter: 'DDI', dimangular: 'DAN',
+          table: 'TB', hatch: 'H', trim: 'TR', extend: 'EX', fillet: 'F',
+          chamfer: 'CHA', break: 'BR', join: 'J', lengthen: 'LEN',
+          matchprop: 'MA', move: 'M', copy: 'CO', offset: 'O', stretch: 'S',
+          rotate: 'RO', scale: 'SC', mirror: 'MI', arrayrect: 'AR',
+          arraypolar: 'ARP', explode: 'X', align: 'AL', erase: 'E',
+          layoff: 'LO', dist: 'DI', area: 'AA', id: 'ID', list: 'LI',
+          block: 'I', divide: 'DIV', measure: 'ME',
+        };
+        const mapped = toolCmdMap[id];
+        if (mapped) {
+          lastCmdRef.current = mapped;
+          setRecentCmds((prev) => [mapped, ...prev.filter((c) => c !== mapped)].slice(0, 6));
+        }
+      }}
       className={`flex flex-col items-center justify-center min-w-[54px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
         tool === id
           ? 'bg-[#d4a64a]/28 border border-[#e2b859] text-[#fae8b2]'
@@ -3611,10 +4588,10 @@ export function AutoCadStudioScreen({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <button type="button" onClick={() => { commitEntities([]); setPdfUrl(null); setDwgInfo(null); setUnderlay(null); pdfBytesRef.current = null; }} className="h-8 px-2 rounded hover:bg-white/10 text-white cursor-pointer" title="جديد"><FilePlus2 className="w-4 h-4" /></button>
+          <button type="button" onClick={() => { createBlankTab(); }} className="h-8 px-2 rounded hover:bg-white/10 text-white cursor-pointer" title="تبويب لوحة جديدة"><FilePlus2 className="w-4 h-4" /></button>
           <button
             type="button"
-            onClick={() => { setOpenAsOverlay(false); fileInputRef.current?.click(); }}
+            onClick={() => { setOpenAsOverlay(false); openInNewTabRef.current = false; fileInputRef.current?.click(); }}
             disabled={importBusy}
             className="h-8 px-2 rounded bg-[#1f2430] hover:bg-[#2b3242] border border-[#e2b859]/35 text-[#fae8b2] text-[11px] font-display font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
             title="فتح أي لوحة من الهاتف (DXF, PDF, SVG, صورة, CSV, JSON)"
@@ -3665,6 +4642,60 @@ export function AutoCadStudioScreen({
           <button type="button" onClick={() => setShowProps((v) => !v)} className={`h-8 px-2 rounded cursor-pointer ${showProps ? 'bg-[#e2b859]/25 text-[#fae8b2]' : 'hover:bg-white/10'}`} title="الخصائص"><SlidersHorizontal className="w-4 h-4" /></button>
         </div>
       </header>
+
+      {/* 1.5 Authentic AutoCAD Side-by-Side Drawing Tabs Bar */}
+      <div className="h-8 px-1.5 bg-[#0b0e14] border-b border-white/10 flex items-end gap-1 overflow-x-auto shrink-0" dir="ltr">
+        {tabs.map((tab) => {
+          const isActive = tab.id === activeTabId;
+          const displayName = isActive ? fileName : tab.fileName;
+          const displayCount = isActive ? entities.length : tab.entities.length;
+          return (
+            <div
+              key={tab.id}
+              onClick={() => switchToTab(tab.id)}
+              title={`${displayName} (${displayCount.toLocaleString()} عنصر)`}
+              className={`group flex items-center gap-1.5 h-[28px] px-2.5 rounded-t-md text-[11px] font-mono whitespace-nowrap shrink-0 cursor-pointer border-x border-t transition-colors ${
+                isActive
+                  ? 'bg-[#181c26] border-white/15 border-t-2 border-t-[#e2b859] text-[#fae8b2] font-semibold'
+                  : 'bg-[#10141c] border-white/5 text-[#9aa4b4] hover:bg-[#151a24] hover:text-white'
+              }`}
+            >
+              <span className="max-w-[140px] truncate">{displayName}</span>
+              <span className={`text-[9px] px-1 rounded ${isActive ? 'bg-[#e2b859]/20 text-[#fae8b2]' : 'bg-white/5 text-[#7f8a9c]'}`}>
+                {displayCount}
+              </span>
+              {(isActive || tabs.length > 1) && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }}
+                  title="إغلاق التبويب"
+                  className="w-4 h-4 rounded hover:bg-red-500/30 hover:text-red-200 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => createBlankTab()}
+          title="فتح تبويب لوحة جديدة فارغة"
+          className="h-[26px] px-2 mb-[1px] rounded bg-[#141923] hover:bg-[#212838] border border-white/10 text-[#fae8b2] text-[11px] font-display font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+        >
+          <span>+</span>
+          <span className="hidden sm:inline">تبويب</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setOpenAsOverlay(false); openInNewTabRef.current = true; fileInputRef.current?.click(); }}
+          title="فتح ملف DXF / DWG / CSV / PDF في تبويب جديد جنب اللوحة الحالية"
+          className="h-[26px] px-2 mb-[1px] rounded bg-[#141923] hover:bg-[#212838] border border-[#e2b859]/35 text-[#fae8b2] text-[10px] font-display font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+        >
+          <FolderOpen className="w-3 h-3 text-[#e2b859]" />
+          <span>فتح في تبويب</span>
+        </button>
+      </div>
 
       {/* 2. AutoCAD Ribbon Tabs */}
       <div className="bg-[#181c26] border-b border-white/10 shrink-0">
@@ -3836,8 +4867,9 @@ export function AutoCadStudioScreen({
               {ribbonBtn('arraypolar', 'Array دائري', <CircleDot className="w-4 h-4 text-[#e2b859]" />)}
               {ribbonBtn('solid', 'Solid تلوين', <Square className="w-4 h-4 fill-current text-[#e2b859]" />)}
               {ribbonBtn('layoff', 'LayOff', <EyeOff className="w-4 h-4 text-[#94a3b8]" />)}
-              <button type="button" onClick={() => executeCommand('COPYBASE')} className="flex flex-col items-center justify-center min-w-[50px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer bg-[#1f2430] hover:bg-[#2a3140] text-[#dce2ec]"><ClipboardCopy className="w-4 h-4 text-[#38bdf8]" /><span className="mt-1">نسخ CB</span></button>
-              <button type="button" onClick={() => executeCommand('PASTECLIP')} className="flex flex-col items-center justify-center min-w-[50px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer bg-[#1f2430] hover:bg-[#2a3140] text-[#dce2ec]"><ClipboardPaste className="w-4 h-4 text-[#4ade80]" /><span className="mt-1">لصق</span></button>
+              <button type="button" onClick={() => executeCommand('COPYBASE')} title="نسخ العناصر (CB) — يشتغل بين اللوحات" className="flex flex-col items-center justify-center min-w-[50px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer bg-[#1f2430] hover:bg-[#2a3140] text-[#dce2ec]"><ClipboardCopy className="w-4 h-4 text-[#38bdf8]" /><span className="mt-1">نسخ CB</span></button>
+              <button type="button" onClick={() => executeCommand('PASTECLIP')} title="لصق بإزاحة بسيطة (PASTE)" className="flex flex-col items-center justify-center min-w-[50px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer bg-[#1f2430] hover:bg-[#2a3140] text-[#dce2ec]"><ClipboardPaste className="w-4 h-4 text-[#4ade80]" /><span className="mt-1">لصق</span></button>
+              <button type="button" onClick={() => executeCommand('PASTEORIG')} title="Paste to Original Coordinates / Paste Calibrate (PASTEORIG)" className="flex flex-col items-center justify-center min-w-[58px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer bg-[#1f2430] border border-[#e2b859]/45 hover:bg-[#2a3140] text-[#fae8b2]"><Crosshair className="w-4 h-4 text-[#e2b859]" /><span className="mt-1">لصق إحداثيات</span></button>
               <button type="button" onClick={() => executeCommand('REVERSE')} className="flex flex-col items-center justify-center min-w-[50px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer bg-[#1f2430] hover:bg-[#2a3140] text-[#dce2ec]"><RotateCcw className="w-4 h-4 text-[#c084fc]" /><span className="mt-1">عكس</span></button>
               {ribbonBtn('erase', 'حذف Erase', <Eraser className="w-4 h-4 text-red-400" />)}
               <div className="w-px h-10 bg-white/10 mx-1 shrink-0" />
@@ -4418,7 +5450,7 @@ export function AutoCadStudioScreen({
               }}
               onWheel={(e) => {
                 e.preventDefault();
-                if (ctxMenu) { setCtxMenu(null); setCtxSub(null); }
+                if (ctxMenu) { setCtxMenu(null); setCtxSub(null); setCtxSub2(null); }
                 const rect = e.currentTarget.getBoundingClientRect();
                 const mx = e.clientX - rect.left - rect.width / 2;
                 const my = e.clientY - rect.top - rect.height / 2;
@@ -4751,18 +5783,44 @@ export function AutoCadStudioScreen({
             </div>
           )}
 
-          {/* Authentic Desktop AutoCAD Right-Click Context Menu */}
+          {/* Authentic Windows / AutoCAD Architecture Cascading Right-Click Context Menu */}
           {ctxMenu && (() => {
             const cw = canvasSizeRef.current.w || 900;
             const ch = canvasSizeRef.current.h || 520;
-            const menuW = 228;
-            const estH = ctxMenu.mode === 'edit' ? 370 : ctxMenu.mode === 'command' ? 235 : 340;
-            const left = Math.max(8, Math.min(cw - menuW - 8, ctxMenu.sx));
-            const top = Math.max(8, Math.min(ch - estH - 8, ctxMenu.sy));
-            const closeMenu = () => { setCtxMenu(null); setCtxSub(null); };
+            const menuW = 196;
+            const subW = 186;
+            const sub2W = 168;
+            const estH = ctxMenu.mode === 'edit' ? 378 : ctxMenu.mode === 'command' ? 236 : 338;
+            const left = Math.max(6, Math.min(cw - menuW - 6, ctxMenu.sx));
+            const top = Math.max(6, Math.min(ch - estH - 6, ctxMenu.sy));
+            const flipSubLeft = left + menuW + subW + 8 > cw;
+            const subLeft = flipSubLeft ? Math.max(6, left - subW + 2) : left + menuW - 2;
+            const flipSub2Left = !flipSubLeft
+              ? subLeft + subW + sub2W + 8 > cw
+              : subLeft - sub2W + 2 >= 6;
+            const sub2Left = flipSub2Left ? Math.max(6, subLeft - sub2W + 2) : subLeft + subW - 2;
+
+            const closeMenu = () => { setCtxMenu(null); setCtxSub(null); setCtxSub2(null); };
             const runCtx = (fn: () => void) => { closeMenu(); fn(); };
-            const lastDef = CAD_COMMANDS.find((c) => c.alias === lastCmdRef.current || c.cmd === lastCmdRef.current);
-            const repeatLabel = lastDef ? `تكرار ${lastDef.cmd}` : `تكرار ${lastCmdRef.current}`;
+            const hasRepeat = Boolean(lastCmdRef.current);
+            const lastDef = hasRepeat
+              ? CAD_COMMANDS.find((c) => c.alias === lastCmdRef.current || c.cmd === lastCmdRef.current)
+              : null;
+            const repeatLabel = hasRepeat ? `Repeat ${lastDef ? lastDef.cmd : lastCmdRef.current}` : 'Repeat';
+
+            const openSub = (name: typeof ctxSub) => {
+              setCtxSub(name);
+              if (name !== 'basic') setCtxSub2(null);
+            };
+            const toggleSub = (name: NonNullable<typeof ctxSub>) => {
+              if (ctxSub === name) {
+                setCtxSub(null);
+                setCtxSub2(null);
+              } else {
+                setCtxSub(name);
+                if (name !== 'basic') setCtxSub2(null);
+              }
+            };
 
             const finishActiveCmd = () => {
               if (tool === 'line' && draftStart) {
@@ -4808,249 +5866,690 @@ export function AutoCadStudioScreen({
               pushLog('*Cancel*');
             };
 
-            const itemCls = 'w-full px-3 py-1.5 flex items-center justify-between gap-2 text-right text-[12px] font-display text-[#e6edf6] hover:bg-[#e2b859]/22 hover:text-[#fae8b2] cursor-pointer transition-colors';
-            const sep = <div className="my-1 border-t border-white/10" />;
+            const bringToFront = () => {
+              const selSet = new Set(selectedIds);
+              commitEntities([...entities.filter((e) => !selSet.has(e.id)), ...entities.filter((e) => selSet.has(e.id))]);
+              pushLog('DRAWORDER: Brought to Front.');
+            };
+            const sendToBack = () => {
+              const selSet = new Set(selectedIds);
+              commitEntities([...entities.filter((e) => selSet.has(e.id)), ...entities.filter((e) => !selSet.has(e.id))]);
+              pushLog('DRAWORDER: Sent to Back.');
+            };
+            const bringAboveObject = () => {
+              const selSet = new Set(selectedIds);
+              const next = [...entities];
+              for (let i = next.length - 2; i >= 0; i--) {
+                if (selSet.has(next[i].id) && !selSet.has(next[i + 1].id)) {
+                  const tmp = next[i];
+                  next[i] = next[i + 1];
+                  next[i + 1] = tmp;
+                }
+              }
+              commitEntities(next);
+              pushLog('DRAWORDER: Brought Above Object.');
+            };
+            const sendUnderObject = () => {
+              const selSet = new Set(selectedIds);
+              const next = [...entities];
+              for (let i = 1; i < next.length; i++) {
+                if (selSet.has(next[i].id) && !selSet.has(next[i - 1].id)) {
+                  const tmp = next[i];
+                  next[i] = next[i - 1];
+                  next[i - 1] = tmp;
+                }
+              }
+              commitEntities(next);
+              pushLog('DRAWORDER: Sent Under Object.');
+            };
+
+            const addSelectedAction = () => {
+              const ent = selectedEntity;
+              if (!ent) return;
+              setActiveLayer(ent.layer);
+              setActiveColor(ent.color || 'bylayer');
+              if (ent.type === 'LINE') setTool('line');
+              else if (ent.type === 'CIRCLE') setTool('circle');
+              else if (ent.type === 'ARC') setTool('arc');
+              else if (ent.type === 'POINT') setTool('point');
+              else if (ent.type === 'TEXT') setTool('text');
+              else setTool('polyline');
+              pushLog(`ADDSELECTED: Switched to ${ent.type} on layer ${ent.layer}.`);
+              onToast(`تم تفعيل رسم ${ent.type} على طبقة ${ent.layer}`, 'info');
+            };
+
+            const cutSelectedAction = () => {
+              if (selectedIds.length === 0) return;
+              executeCommand('COPYBASE');
+              deleteSelected();
+            };
+
+            const hideSelectedLayersAction = () => {
+              const selSet = new Set(selectedIds);
+              const targetLayers = new Set<string>();
+              entities.forEach((e) => { if (selSet.has(e.id)) targetLayers.add(e.layer); });
+              if (targetLayers.size === 0) return;
+              setHiddenLayers((prev) => {
+                const next = new Set(prev);
+                targetLayers.forEach((l) => next.add(l));
+                return next;
+              });
+              setSelectedIds([]);
+              pushLog(`HIDEOBJECTS: Hid ${targetLayers.size} layer(s).`);
+            };
+
+            const panelCls = 'absolute bg-[#f2f2f2] border border-[#9b9b9b] shadow-[0_8px_28px_rgba(0,0,0,0.48)] py-1 text-[#1a1a1a] select-none';
+            const sep = <div className="my-1 mx-1 border-t border-[#d4d4d4]" />;
+            const itemBase = 'group w-full px-2.5 py-[5px] flex items-center justify-between gap-2 text-left text-[12px] leading-tight text-[#1a1a1a] hover:bg-[#0078d7] hover:text-white cursor-pointer transition-none';
+            const itemActive = 'bg-[#0078d7] text-white';
+            const subItemCls = 'group w-full px-2.5 py-[5px] flex items-center gap-2.5 text-left text-[12px] leading-tight text-[#1a1a1a] hover:bg-[#0078d7] hover:text-white cursor-pointer transition-none';
+            const arrowCls = (active: boolean) => `text-[9px] ml-2 ${active ? 'text-white' : 'text-[#333] group-hover:text-white'}`;
+            const clampSubTop = (offsetY: number, subH: number) => Math.max(6, Math.min(ch - subH - 6, top + offsetY));
 
             return (
               <div
                 className="absolute inset-0 z-40"
+                dir="ltr"
                 onClick={closeMenu}
                 onContextMenu={(e) => { e.preventDefault(); closeMenu(); }}
               >
+                {/* Level 1: Main Context Menu */}
                 <div
                   onClick={(e) => e.stopPropagation()}
                   onContextMenu={(e) => e.preventDefault()}
                   style={{ left, top, width: menuW }}
-                  className="absolute z-50 rounded-xl bg-[#151a24]/98 border border-[#e2b859]/50 shadow-[0_18px_42px_rgba(0,0,0,0.68)] py-1.5 text-[#dce2ec] max-h-[82%] overflow-y-auto"
+                  className={`${panelCls} z-50 font-sans`}
                 >
-                  {/* Header bar */}
-                  <div className="px-3 pb-1 mb-1 border-b border-white/10 flex items-center justify-between text-[10px] font-mono text-[#e2b859]" dir="ltr">
-                    <span>{ctxMenu.mode === 'command' ? 'COMMAND MENU' : ctxMenu.mode === 'edit' ? `EDIT (${selectedIds.length})` : 'AUTOCAD MENU'}</span>
-                    <span className="text-[#9aa4b4]">{ctxMenu.wx.toFixed(1)}, {ctxMenu.wy.toFixed(1)}</span>
-                  </div>
-
                   {ctxMenu.mode === 'command' && (
                     <>
-                      <button type="button" onClick={() => runCtx(finishActiveCmd)} className={itemCls}>
-                        <span className="font-bold text-[#fae8b2]">Enter · إنهاء الأمر</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">⏎</span>
+                      <button type="button" onClick={() => runCtx(finishActiveCmd)} className={itemBase}>
+                        <span className="pl-5 font-semibold">Enter</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(cancelActiveCmd)} className={itemCls}>
-                        <span className="text-red-300">Cancel · إلغاء</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">Esc</span>
+                      <button type="button" onClick={() => runCtx(cancelActiveCmd)} className={itemBase}>
+                        <span className="pl-5">Cancel</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(undo)} className={itemCls}>
-                        <span>Undo · تراجع</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">U</span>
+                      <button type="button" onClick={() => runCtx(undo)} className={itemBase}>
+                        <span className="pl-5">Undo</span>
                       </button>
                       {sep}
-                      <button type="button" onClick={() => runCtx(() => setTool('pan'))} className={itemCls}>
-                        <span>Pan · تحريك اللوحة</span>
-                        <Hand className="w-3.5 h-3.5 text-[#9aa4b4]" />
+                      <button type="button" onClick={() => runCtx(() => setTool('pan'))} className={itemBase}>
+                        <span className="flex items-center gap-2"><Hand className="w-3.5 h-3.5 shrink-0" />Pan</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(() => fitView())} className={itemCls}>
-                        <span>Zoom Extents</span>
-                        <Maximize2 className="w-3.5 h-3.5 text-[#9aa4b4]" />
+                      <button type="button" onClick={() => runCtx(() => fitView())} className={itemBase}>
+                        <span className="flex items-center gap-2"><Maximize2 className="w-3.5 h-3.5 shrink-0" />Zoom Extents</span>
                       </button>
                       {sep}
-                      <button type="button" onClick={() => runCtx(() => setOsnapEnabled((v) => !v))} className={itemCls}>
-                        <span>OSNAP (التقاط)</span>
-                        <span className={`font-mono text-[10px] ${osnapEnabled ? 'text-[#4ade80]' : 'text-[#9aa4b4]'}`}>{osnapEnabled ? 'ON' : 'OFF'}</span>
+                      <button type="button" onClick={() => runCtx(() => setOsnapEnabled((v) => !v))} className={itemBase}>
+                        <span className="pl-5">OSNAP</span>
+                        <span className="text-[10px] font-mono opacity-80">{osnapEnabled ? 'ON' : 'OFF'}</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(() => setOrthoEnabled((v) => !v))} className={itemCls}>
-                        <span>ORTHO (تعامد)</span>
-                        <span className={`font-mono text-[10px] ${orthoEnabled ? 'text-[#4ade80]' : 'text-[#9aa4b4]'}`}>{orthoEnabled ? 'ON' : 'OFF'}</span>
+                      <button type="button" onClick={() => runCtx(() => setOrthoEnabled((v) => !v))} className={itemBase}>
+                        <span className="pl-5">ORTHO</span>
+                        <span className="text-[10px] font-mono opacity-80">{orthoEnabled ? 'ON' : 'OFF'}</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(() => setPolarEnabled((v) => !v))} className={itemCls}>
-                        <span>POLAR (قطبي)</span>
-                        <span className={`font-mono text-[10px] ${polarEnabled ? 'text-[#4ade80]' : 'text-[#9aa4b4]'}`}>{polarEnabled ? 'ON' : 'OFF'}</span>
+                      <button type="button" onClick={() => runCtx(() => setPolarEnabled((v) => !v))} className={itemBase}>
+                        <span className="pl-5">POLAR</span>
+                        <span className="text-[10px] font-mono opacity-80">{polarEnabled ? 'ON' : 'OFF'}</span>
                       </button>
                     </>
                   )}
 
                   {ctxMenu.mode === 'edit' && (
                     <>
-                      <button type="button" onClick={() => runCtx(() => executeCommand(lastCmdRef.current))} className={itemCls}>
-                        <span className="font-bold text-[#fae8b2]">{repeatLabel}</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">Enter</span>
+                      <button
+                        type="button"
+                        disabled={!hasRepeat}
+                        onMouseEnter={() => openSub(null)}
+                        onClick={() => { if (hasRepeat) runCtx(() => executeCommand(lastCmdRef.current)); }}
+                        className={hasRepeat ? itemBase : 'w-full px-2.5 py-[5px] flex items-center justify-between gap-2 text-left text-[12px] leading-tight text-[#8c8c8c] cursor-default'}
+                      >
+                        <span className="pl-5 truncate">{repeatLabel}</span>
+                      </button>
+                      <button type="button" onMouseEnter={() => openSub('recent')} onClick={() => toggleSub('recent')} className={`${itemBase} ${ctxSub === 'recent' ? itemActive : ''}`}>
+                        <span className="pl-5">Recent Input</span>
+                        <span className={arrowCls(ctxSub === 'recent')}>▸</span>
                       </button>
                       {sep}
-                      <button type="button" onClick={() => runCtx(deleteSelected)} className={itemCls}>
-                        <span className="text-red-300 font-bold">Erase · حذف</span>
-                        <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                      <button type="button" onMouseEnter={() => openSub('isolate')} onClick={() => toggleSub('isolate')} className={`${itemBase} ${ctxSub === 'isolate' ? itemActive : ''}`}>
+                        <span className="pl-5">Isolate Objects</span>
+                        <span className={arrowCls(ctxSub === 'isolate')}>▸</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(() => setTool('move'))} className={itemCls}>
-                        <span>Move · تحريك</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">M</span>
+                      <button type="button" onMouseEnter={() => openSub('basic')} onClick={() => toggleSub('basic')} className={`${itemBase} ${ctxSub === 'basic' ? itemActive : ''}`}>
+                        <span className="pl-5">Basic Modify Tools</span>
+                        <span className={arrowCls(ctxSub === 'basic')}>▸</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(() => setTool('copy'))} className={itemCls}>
-                        <span>Copy Selection · نسخ</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">CO</span>
+                      <button type="button" onMouseEnter={() => openSub('clipboard')} onClick={() => toggleSub('clipboard')} className={`${itemBase} ${ctxSub === 'clipboard' ? itemActive : ''}`}>
+                        <span className="pl-5">Clipboard</span>
+                        <span className={arrowCls(ctxSub === 'clipboard')}>▸</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(() => { const selSet = new Set(selectedIds); commitEntities(entities.map((x) => (selSet.has(x.id) ? rotateEntity(x, 45) : x))); pushLog('ROTATE 45°'); })} className={itemCls}>
-                        <span>Rotate · تدوير 45°</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">RO</span>
-                      </button>
-                      <button type="button" onClick={() => runCtx(() => setTool('scale'))} className={itemCls}>
-                        <span>Scale · تكبير/تصغير</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">SC</span>
-                      </button>
-                      <button type="button" onClick={() => runCtx(() => { const selSet = new Set(selectedIds); commitEntities([...entities, ...entities.filter((x) => selSet.has(x.id)).map((t) => ({ ...mirrorEntityH(t), id: nextCadId('mr') }))]); pushLog('MIRROR created'); })} className={itemCls}>
-                        <span>Mirror · عكس</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">MI</span>
-                      </button>
-                      <button type="button" onClick={() => runCtx(() => setShowColorPopover(true))} className={itemCls}>
-                        <span className="text-[#fae8b2]">Color · تغيير اللون</span>
-                        <Palette className="w-3.5 h-3.5 text-[#e2b859]" />
-                      </button>
-                      <button type="button" onClick={() => runCtx(() => executeCommand('SETBYLAYER'))} className={itemCls}>
-                        <span>SetByLayer · لون الطبقة</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">SBL</span>
-                      </button>
-                      <button type="button" onClick={() => setCtxSub(ctxSub === 'order' ? null : 'order')} className={itemCls}>
-                        <span>Draw Order · ترتيب الظهور</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">{ctxSub === 'order' ? '▾' : '◂'}</span>
-                      </button>
-                      {ctxSub === 'order' && (
-                        <div className="bg-[#0e121a] border-y border-white/10 py-1 pr-3">
-                          <button type="button" onClick={() => runCtx(() => { const selSet = new Set(selectedIds); commitEntities([...entities.filter((e) => !selSet.has(e.id)), ...entities.filter((e) => selSet.has(e.id))]); pushLog('DRAWORDER: Front.'); })} className={itemCls}>
-                            <span>Bring to Front · للأمام</span>
-                            <ArrowUp className="w-3 h-3 text-[#4ade80]" />
-                          </button>
-                          <button type="button" onClick={() => runCtx(() => { const selSet = new Set(selectedIds); commitEntities([...entities.filter((e) => selSet.has(e.id)), ...entities.filter((e) => !selSet.has(e.id))]); pushLog('DRAWORDER: Back.'); })} className={itemCls}>
-                            <span>Send to Back · للخلف</span>
-                            <ArrowDown className="w-3 h-3 text-[#94a3b8]" />
-                          </button>
-                        </div>
-                      )}
-                      {sep}
-                      <button type="button" onClick={() => runCtx(() => executeCommand('COPYBASE'))} className={itemCls}>
-                        <span>Copy to Clipboard</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">CB</span>
-                      </button>
-                      {clipboardEnts.length > 0 && (
-                        <button type="button" onClick={() => runCtx(() => executeCommand('PASTECLIP'))} className={itemCls}>
-                          <span>Paste ({clipboardEnts.length})</span>
-                          <span className="font-mono text-[10px] text-[#9aa4b4]">PASTE</span>
-                        </button>
-                      )}
-                      <button type="button" onClick={() => runCtx(() => executeCommand('SELECTSIMILAR'))} className={itemCls}>
-                        <span>Select Similar · مشابه</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">SS</span>
-                      </button>
-                      {selectedEntity?.type === 'POLYLINE' && (
-                        <button type="button" onClick={() => runCtx(() => executeCommand('EXPLODE'))} className={itemCls}>
-                          <span>Explode · تفجير</span>
-                          <span className="font-mono text-[10px] text-[#9aa4b4]">X</span>
-                        </button>
-                      )}
-                      <button type="button" onClick={() => runCtx(() => executeCommand('REVERSE'))} className={itemCls}>
-                        <span>Reverse · عكس الاتجاه</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">REV</span>
-                      </button>
-                      <button type="button" onClick={() => runCtx(() => executeCommand('ISOLATE'))} className={itemCls}>
-                        <span>Isolate Layer · عزل طبقة</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">ISO</span>
+                      <button type="button" onMouseEnter={() => openSub('aec')} onClick={() => toggleSub('aec')} className={`${itemBase} ${ctxSub === 'aec' ? itemActive : ''}`}>
+                        <span className="pl-5">AEC Modify Tools</span>
+                        <span className={arrowCls(ctxSub === 'aec')}>▸</span>
                       </button>
                       {sep}
-                      <button type="button" onClick={() => runCtx(() => setSelectedIds([]))} className={itemCls}>
-                        <span>Deselect All · إلغاء التحديد</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">Esc</span>
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => executeCommand('PEDIT'))} className={itemBase}>
+                        <span className="pl-5">Polyline Edit</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(() => setShowProps(true))} className={itemCls}>
-                        <span className="font-bold text-[#38bdf8]">Properties · الخصائص</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">PR</span>
+                      {sep}
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(addSelectedAction)} className={itemBase}>
+                        <span className="flex items-center gap-1.5"><Plus className="w-3.5 h-3.5 text-[#3e7d19] group-hover:text-white shrink-0" /><span>Add Selected</span></span>
+                      </button>
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => { setTool('dim'); pushLog('AEC Dimension (DAL): Pick two points for aligned dimension.'); })} className={itemBase}>
+                        <span className="pl-5">AEC Dimension</span>
+                      </button>
+                      {sep}
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => { setShowProps(true); setShowColorPopover(true); })} className={itemBase}>
+                        <span className="pl-5">Edit Object Display...</span>
+                      </button>
+                      {sep}
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => setShowObjectViewer(true))} className={itemBase}>
+                        <span className="flex items-center gap-1.5"><BoxSelect className="w-3.5 h-3.5 text-[#2d6d34] group-hover:text-white shrink-0" /><span>Object Viewer...</span></span>
+                      </button>
+                      {sep}
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => executeCommand('SELECTSIMILAR'))} className={itemBase}>
+                        <span className="pl-5">Select Similar</span>
+                      </button>
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => setSelectedIds([]))} className={itemBase}>
+                        <span className="pl-5">Deselect All</span>
+                      </button>
+                      {sep}
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => setShowProps(true))} className={itemBase}>
+                        <span className="pl-5">Properties</span>
                       </button>
                     </>
                   )}
 
                   {ctxMenu.mode === 'default' && (
                     <>
-                      <button type="button" onClick={() => runCtx(() => executeCommand(lastCmdRef.current))} className={itemCls}>
-                        <span className="font-bold text-[#fae8b2]">{repeatLabel}</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">Enter</span>
+                      <button
+                        type="button"
+                        disabled={!hasRepeat}
+                        onMouseEnter={() => openSub(null)}
+                        onClick={() => { if (hasRepeat) runCtx(() => executeCommand(lastCmdRef.current)); }}
+                        className={hasRepeat ? itemBase : 'w-full px-2.5 py-[5px] flex items-center justify-between gap-2 text-left text-[12px] leading-tight text-[#8c8c8c] cursor-default'}
+                      >
+                        <span className="pl-5 truncate">{repeatLabel}</span>
                       </button>
-                      <button type="button" onClick={() => setCtxSub(ctxSub === 'recent' ? null : 'recent')} className={itemCls}>
-                        <span>Recent Input · الأخيرة</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">{ctxSub === 'recent' ? '▾' : '◂'}</span>
-                      </button>
-                      {ctxSub === 'recent' && (
-                        <div className="bg-[#0e121a] border-y border-white/10 py-1 pr-3">
-                          {recentCmds.map((rc) => {
-                            const info = CAD_COMMANDS.find((c) => c.cmd === rc || c.alias === rc);
-                            return (
-                              <button key={rc} type="button" onClick={() => runCtx(() => executeCommand(rc))} className={itemCls}>
-                                <span className="truncate">{info?.label || rc}</span>
-                                <span className="font-mono text-[10px] text-[#fae8b2]">{rc}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                      {sep}
-                      {clipboardEnts.length > 0 && (
-                        <>
-                          <button type="button" onClick={() => runCtx(() => executeCommand('PASTECLIP'))} className={itemCls}>
-                            <span>Paste · لصق ({clipboardEnts.length})</span>
-                            <span className="font-mono text-[10px] text-[#9aa4b4]">PASTE</span>
-                          </button>
-                          {sep}
-                        </>
-                      )}
-                      <button type="button" onClick={() => runCtx(() => setTool('pan'))} className={itemCls}>
-                        <span>Pan · تحريك اللوحة</span>
-                        <Hand className="w-3.5 h-3.5 text-[#9aa4b4]" />
-                      </button>
-                      <button type="button" onClick={() => runCtx(() => fitView())} className={itemCls}>
-                        <span>Zoom Extents · احتواء</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">Z</span>
-                      </button>
-                      <button type="button" onClick={() => runCtx(() => zoomViewAround(0, 0, viewRef.current.scale * 1.4))} className={itemCls}>
-                        <span>Zoom In · تكبير</span>
-                        <ZoomIn className="w-3.5 h-3.5 text-[#9aa4b4]" />
-                      </button>
-                      <button type="button" onClick={() => runCtx(() => zoomViewAround(0, 0, viewRef.current.scale / 1.4))} className={itemCls}>
-                        <span>Zoom Out · تصغير</span>
-                        <ZoomOut className="w-3.5 h-3.5 text-[#9aa4b4]" />
+                      <button type="button" onMouseEnter={() => openSub('recent')} onClick={() => toggleSub('recent')} className={`${itemBase} ${ctxSub === 'recent' ? itemActive : ''}`}>
+                        <span className="pl-5">Recent Input</span>
+                        <span className={arrowCls(ctxSub === 'recent')}>▸</span>
                       </button>
                       {sep}
-                      <button type="button" onClick={() => runCtx(undo)} className={itemCls}>
-                        <span>Undo · تراجع</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">U</span>
+                      <button type="button" onMouseEnter={() => openSub('clipboard')} onClick={() => toggleSub('clipboard')} className={`${itemBase} ${ctxSub === 'clipboard' ? itemActive : ''}`}>
+                        <span className="pl-5">Clipboard</span>
+                        <span className={arrowCls(ctxSub === 'clipboard')}>▸</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(redo)} className={itemCls}>
-                        <span>Redo · إعادة</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">REDO</span>
+                      <button type="button" onMouseEnter={() => openSub('isolate')} onClick={() => toggleSub('isolate')} className={`${itemBase} ${ctxSub === 'isolate' ? itemActive : ''}`}>
+                        <span className="pl-5">Isolate Objects</span>
+                        <span className={arrowCls(ctxSub === 'isolate')}>▸</span>
                       </button>
-                      <button type="button" onClick={() => runCtx(() => executeCommand('SELECTALL'))} className={itemCls}>
-                        <span>Select All · تحديد الكل</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">ALL</span>
-                      </button>
-                      <button type="button" onClick={() => runCtx(() => executeCommand('QSELECT'))} className={itemCls}>
-                        <span>Quick Select · تحديد سريع</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">QS</span>
-                      </button>
-                      {hiddenLayers.size > 0 && (
-                        <button type="button" onClick={() => runCtx(() => executeCommand('UNISOLATE'))} className={itemCls}>
-                          <span className="text-[#4ade80]">Show All Layers · إظهار الكل</span>
-                          <span className="font-mono text-[10px] text-[#9aa4b4]">UNISO</span>
-                        </button>
-                      )}
                       {sep}
-                      <button type="button" onClick={() => runCtx(() => setShowGrid((v) => !v))} className={itemCls}>
-                        <span>Grid · الشبكة</span>
-                        <span className={`font-mono text-[10px] ${showGrid ? 'text-[#4ade80]' : 'text-[#9aa4b4]'}`}>{showGrid ? 'ON' : 'OFF'}</span>
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => setTool('pan'))} className={itemBase}>
+                        <span className="flex items-center gap-1.5"><Hand className="w-3.5 h-3.5 shrink-0" /><span>Pan</span></span>
                       </button>
-                      <button type="button" onClick={() => runCtx(() => setOsnapEnabled((v) => !v))} className={itemCls}>
-                        <span>OSNAP · التقاط</span>
-                        <span className={`font-mono text-[10px] ${osnapEnabled ? 'text-[#4ade80]' : 'text-[#9aa4b4]'}`}>{osnapEnabled ? 'ON' : 'OFF'}</span>
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => fitView())} className={itemBase}>
+                        <span className="flex items-center gap-1.5"><Maximize2 className="w-3.5 h-3.5 shrink-0" /><span>Zoom Extents</span></span>
                       </button>
-                      <button type="button" onClick={() => runCtx(() => setShowProps((v) => !v))} className={itemCls}>
-                        <span className="font-bold text-[#38bdf8]">Options / Properties</span>
-                        <span className="font-mono text-[10px] text-[#9aa4b4]">PR</span>
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => zoomViewAround(0, 0, viewRef.current.scale * 1.4))} className={itemBase}>
+                        <span className="flex items-center gap-1.5"><ZoomIn className="w-3.5 h-3.5 shrink-0" /><span>Zoom In</span></span>
+                      </button>
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => zoomViewAround(0, 0, viewRef.current.scale / 1.4))} className={itemBase}>
+                        <span className="flex items-center gap-1.5"><ZoomOut className="w-3.5 h-3.5 shrink-0" /><span>Zoom Out</span></span>
+                      </button>
+                      {sep}
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(undo)} className={itemBase}>
+                        <span className="flex items-center gap-1.5"><Undo2 className="w-3.5 h-3.5 shrink-0" /><span>Undo</span></span>
+                      </button>
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(redo)} className={itemBase}>
+                        <span className="flex items-center gap-1.5"><Redo2 className="w-3.5 h-3.5 shrink-0" /><span>Redo</span></span>
+                      </button>
+                      {sep}
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => executeCommand('SELECTALL'))} className={itemBase}>
+                        <span className="pl-5">Select All</span>
+                      </button>
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => executeCommand('QSELECT'))} className={itemBase}>
+                        <span className="pl-5">Quick Select...</span>
+                      </button>
+                      {sep}
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => setShowGrid((v) => !v))} className={itemBase}>
+                        <span className="pl-5">Grid</span>
+                        <span className="text-[10px] font-mono opacity-80">{showGrid ? 'ON' : 'OFF'}</span>
+                      </button>
+                      <button type="button" onMouseEnter={() => openSub(null)} onClick={() => runCtx(() => setShowProps((v) => !v))} className={itemBase}>
+                        <span className="pl-5">Options / Properties</span>
                       </button>
                     </>
                   )}
+                </div>
+
+                {/* Level 2: Cascading Submenus */}
+                {ctxSub === 'recent' && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => e.preventDefault()}
+                    style={{ left: subLeft, top: clampSubTop(26, 175), width: subW }}
+                    className={`${panelCls} z-[55] font-sans`}
+                  >
+                    {recentCmds.map((rc) => {
+                      const info = CAD_COMMANDS.find((c) => c.cmd === rc || c.alias === rc);
+                      return (
+                        <button key={rc} type="button" onClick={() => runCtx(() => executeCommand(rc))} className={itemBase}>
+                          <span className="truncate">{info?.cmd || rc}</span>
+                          <span className="text-[10px] font-mono opacity-75">{rc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {ctxSub === 'isolate' && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => e.preventDefault()}
+                    style={{ left: subLeft, top: clampSubTop(ctxMenu.mode === 'edit' ? 56 : 82, 100), width: subW }}
+                    className={`${panelCls} z-[55] font-sans`}
+                  >
+                    {ctxMenu.mode === 'edit' && (
+                      <>
+                        <button type="button" onClick={() => runCtx(() => executeCommand('ISOLATE'))} className={subItemCls}>
+                          <Eye className="w-3.5 h-3.5 shrink-0 text-[#0078d7] group-hover:text-white" />
+                          <span>Isolate Objects</span>
+                        </button>
+                        <button type="button" onClick={() => runCtx(hideSelectedLayersAction)} className={subItemCls}>
+                          <EyeOff className="w-3.5 h-3.5 shrink-0 text-[#666] group-hover:text-white" />
+                          <span>Hide Objects</span>
+                        </button>
+                        {sep}
+                      </>
+                    )}
+                    <button type="button" onClick={() => runCtx(() => executeCommand('UNISOLATE'))} className={subItemCls}>
+                      <Layers className="w-3.5 h-3.5 shrink-0 text-[#2d6d34] group-hover:text-white" />
+                      <span>End Object Isolation</span>
+                    </button>
+                  </div>
+                )}
+
+                {ctxSub === 'basic' && ctxMenu.mode === 'edit' && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => e.preventDefault()}
+                    style={{ left: subLeft, top: clampSubTop(80, 250), width: subW }}
+                    className={`${panelCls} z-[55] font-sans`}
+                  >
+                    <button type="button" onMouseEnter={() => setCtxSub2(null)} onClick={() => runCtx(() => setTool('move'))} className={subItemCls}>
+                      <Move className="w-3.5 h-3.5 shrink-0 text-[#222] group-hover:text-white" />
+                      <span>Move</span>
+                    </button>
+                    <button type="button" onMouseEnter={() => setCtxSub2(null)} onClick={() => runCtx(() => setTool('copy'))} className={subItemCls}>
+                      <Copy className="w-3.5 h-3.5 shrink-0 text-[#2b6cb0] group-hover:text-white" />
+                      <span>Copy</span>
+                    </button>
+                    <button type="button" onMouseEnter={() => setCtxSub2(null)} onClick={() => runCtx(() => { const selSet = new Set(selectedIds); commitEntities(entities.map((x) => (selSet.has(x.id) ? rotateEntity(x, 45) : x))); pushLog('ROTATE 45°'); })} className={subItemCls}>
+                      <RotateCw className="w-3.5 h-3.5 shrink-0 text-[#333] group-hover:text-white" />
+                      <span>Rotate</span>
+                    </button>
+                    {sep}
+                    <button type="button" onMouseEnter={() => setCtxSub2(null)} onClick={() => runCtx(deleteSelected)} className={subItemCls}>
+                      <Eraser className="w-3.5 h-3.5 shrink-0 text-[#b45309] group-hover:text-white" />
+                      <span>Delete</span>
+                    </button>
+                    {sep}
+                    <button type="button" onMouseEnter={() => setCtxSub2(null)} onClick={() => runCtx(() => { const selSet = new Set(selectedIds); commitEntities([...entities, ...entities.filter((x) => selSet.has(x.id)).map((t) => ({ ...mirrorEntityH(t), id: nextCadId('mr') }))]); pushLog('MIRROR created'); })} className={subItemCls}>
+                      <FlipHorizontal2 className="w-3.5 h-3.5 shrink-0 text-[#2b6cb0] group-hover:text-white" />
+                      <span>Mirror</span>
+                    </button>
+                    <button type="button" onMouseEnter={() => setCtxSub2(null)} onClick={() => runCtx(() => setTool('arrayrect'))} className={subItemCls}>
+                      <Grid2x2 className="w-3.5 h-3.5 shrink-0 text-[#0284c7] group-hover:text-white" />
+                      <span>Array...</span>
+                    </button>
+                    <button type="button" onMouseEnter={() => setCtxSub2(null)} onClick={() => runCtx(() => setTool('scale'))} className={subItemCls}>
+                      <Scaling className="w-3.5 h-3.5 shrink-0 text-[#0284c7] group-hover:text-white" />
+                      <span>Scale</span>
+                    </button>
+                    {sep}
+                    <button
+                      type="button"
+                      onMouseEnter={() => setCtxSub2('order')}
+                      onClick={() => setCtxSub2(ctxSub2 === 'order' ? null : 'order')}
+                      className={`${itemBase} ${ctxSub2 === 'order' ? itemActive : ''}`}
+                    >
+                      <span className="pl-5">Display Order</span>
+                      <span className={arrowCls(ctxSub2 === 'order')}>▸</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Level 3: Display Order cascading submenu */}
+                {ctxSub === 'basic' && ctxSub2 === 'order' && ctxMenu.mode === 'edit' && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => e.preventDefault()}
+                    style={{ left: sub2Left, top: clampSubTop(285, 130), width: sub2W }}
+                    className={`${panelCls} z-[60] rounded-[3px] font-sans`}
+                  >
+                    <button type="button" onClick={() => runCtx(bringToFront)} className={subItemCls}>
+                      <ArrowUp className="w-3.5 h-3.5 shrink-0 text-[#222] group-hover:text-white" />
+                      <span>Bring to Front</span>
+                    </button>
+                    <button type="button" onClick={() => runCtx(sendToBack)} className={subItemCls}>
+                      <ArrowDown className="w-3.5 h-3.5 shrink-0 text-[#222] group-hover:text-white" />
+                      <span>Send to Back</span>
+                    </button>
+                    {sep}
+                    <button type="button" onClick={() => runCtx(bringAboveObject)} className={subItemCls}>
+                      <Layers className="w-3.5 h-3.5 shrink-0 text-[#222] group-hover:text-white" />
+                      <span>Bring Above Object</span>
+                    </button>
+                    <button type="button" onClick={() => runCtx(sendUnderObject)} className={subItemCls}>
+                      <Layers className="w-3.5 h-3.5 shrink-0 text-[#666] group-hover:text-white" />
+                      <span>Send Under Object</span>
+                    </button>
+                  </div>
+                )}
+
+                {ctxSub === 'clipboard' && (() => {
+                  const hasSel = selectedIds.length > 0;
+                  const hasClip = Boolean((liveCadClipboard && liveCadClipboard.entities.length > 0) || hasIdbClip || clipboardEnts.length > 0 || readSavedCadClipboard().entities.length > 0);
+                  const clipBtn = (enabled: boolean) =>
+                    enabled
+                      ? 'group w-full px-2.5 py-[5px] flex items-center justify-between gap-3 text-left text-[12px] leading-tight text-[#1a1a1a] hover:bg-[#0078d7] hover:text-white cursor-pointer transition-none'
+                      : 'w-full px-2.5 py-[5px] flex items-center justify-between gap-3 text-left text-[12px] leading-tight text-[#8c8c8c] cursor-default';
+                  const shortCls = (enabled: boolean) =>
+                    `text-[11px] font-sans whitespace-nowrap ${enabled ? 'text-[#333] group-hover:text-white' : 'text-[#a0a0a0]'}`;
+                  return (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      onContextMenu={(e) => e.preventDefault()}
+                      style={{ left: subLeft, top: clampSubTop(ctxMenu.mode === 'edit' ? 104 : 58, 224), width: 274 }}
+                      className={`${panelCls} z-[55] font-sans`}
+                    >
+                      <button
+                        type="button"
+                        disabled={!hasSel}
+                        onClick={() => { if (hasSel) runCtx(() => copySelectionToClipboard(undefined, true)); }}
+                        className={clipBtn(hasSel)}
+                      >
+                        <span className="flex items-center gap-2"><Scissors className="w-3.5 h-3.5 shrink-0" /><span>Cut</span></span>
+                        <span className={shortCls(hasSel)}>Ctrl+X</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasSel}
+                        onClick={() => { if (hasSel) runCtx(() => copySelectionToClipboard(undefined, false)); }}
+                        className={clipBtn(hasSel)}
+                      >
+                        <span className="flex items-center gap-2"><ClipboardCopy className="w-3.5 h-3.5 shrink-0" /><span>Copy</span></span>
+                        <span className={shortCls(hasSel)}>Ctrl+C</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasSel}
+                        onClick={() => { if (hasSel) runCtx(() => copySelectionToClipboard({ x: ctxMenu.wx, y: ctxMenu.wy }, false)); }}
+                        className={clipBtn(hasSel)}
+                      >
+                        <span className="flex items-center gap-2"><Copy className="w-3.5 h-3.5 shrink-0 text-[#0284c7] group-hover:text-white" /><span>Copy with Base Point</span></span>
+                        <span className={shortCls(hasSel)}>Ctrl+Shift+C</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasClip}
+                        onClick={() => { if (hasClip) runCtx(() => pasteClipboardEntities({ mode: 'offset', targetPt: { x: ctxMenu.wx, y: ctxMenu.wy } })); }}
+                        className={clipBtn(hasClip)}
+                      >
+                        <span className="flex items-center gap-2"><ClipboardPaste className="w-3.5 h-3.5 shrink-0 text-[#a16207] group-hover:text-white" /><span>Paste</span></span>
+                        <span className={shortCls(hasClip)}>Ctrl+V</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasClip}
+                        onClick={() => { if (hasClip) runCtx(() => pasteClipboardEntities({ mode: 'block', targetPt: { x: ctxMenu.wx, y: ctxMenu.wy } })); }}
+                        className={clipBtn(hasClip)}
+                      >
+                        <span className="flex items-center gap-2"><BoxSelect className="w-3.5 h-3.5 shrink-0 text-[#6d28d9] group-hover:text-white" /><span>Paste as Block</span></span>
+                        <span className={shortCls(hasClip)}>Ctrl+Shift+V</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => runCtx(() => { void pasteAsHyperlink({ x: ctxMenu.wx, y: ctxMenu.wy }); })}
+                        className={clipBtn(true)}
+                      >
+                        <span className="flex items-center gap-2"><Link2 className="w-3.5 h-3.5 shrink-0 text-[#0284c7] group-hover:text-white" /><span>Paste as Hyperlink</span></span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasClip}
+                        onClick={() => { if (hasClip) runCtx(() => pasteClipboardEntities({ mode: 'original' })); }}
+                        className={clipBtn(hasClip)}
+                      >
+                        <span className="flex items-center gap-2"><Crosshair className="w-3.5 h-3.5 shrink-0 text-[#b45309] group-hover:text-white" /><span>Paste to Original Coordinates</span></span>
+                        <span className={shortCls(hasClip)}>Ctrl+B</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasClip}
+                        onClick={() => {
+                          if (!hasClip) return;
+                          const target = { x: ctxMenu.wx, y: ctxMenu.wy };
+                          setPsX(target.x.toFixed(2));
+                          setPsY(target.y.toFixed(2));
+                          runCtx(() => setShowPasteSpecial(true));
+                        }}
+                        className={clipBtn(hasClip)}
+                      >
+                        <span className="flex items-center gap-2"><SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-[#0f766e] group-hover:text-white" /><span>Paste Special...</span></span>
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                {ctxSub === 'aec' && ctxMenu.mode === 'edit' && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => e.preventDefault()}
+                    style={{ left: subLeft, top: clampSubTop(130, 240), width: subW }}
+                    className={`${panelCls} z-[55] font-sans`}
+                  >
+                    <button type="button" onClick={() => runCtx(() => executeCommand('TRIM'))} className={subItemCls}><Scissors className="w-3.5 h-3.5 shrink-0 text-[#333] group-hover:text-white" /><span>Trim</span></button>
+                    <button type="button" onClick={() => runCtx(() => executeCommand('EXTEND'))} className={subItemCls}><CornerUpRight className="w-3.5 h-3.5 shrink-0 text-[#333] group-hover:text-white" /><span>Extend</span></button>
+                    <button type="button" onClick={() => runCtx(() => executeCommand('FILLET'))} className={subItemCls}><span className="pl-5">Fillet</span></button>
+                    <button type="button" onClick={() => runCtx(() => executeCommand('CHAMFER'))} className={subItemCls}><span className="pl-5">Chamfer</span></button>
+                    <button type="button" onClick={() => runCtx(() => executeCommand('OFFSET'))} className={subItemCls}><span className="pl-5">Offset</span></button>
+                    {sep}
+                    <button type="button" onClick={() => runCtx(() => executeCommand('BREAK'))} className={subItemCls}><span className="pl-5">Break</span></button>
+                    <button type="button" onClick={() => runCtx(() => executeCommand('JOIN'))} className={subItemCls}><span className="pl-5">Join</span></button>
+                    <button type="button" onClick={() => runCtx(() => executeCommand('EXPLODE'))} className={subItemCls}><span className="pl-5">Explode</span></button>
+                    <button type="button" onClick={() => runCtx(() => executeCommand('REVERSE'))} className={subItemCls}><span className="pl-5">Reverse</span></button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Object Viewer Modal (triggered from Right-Click -> Object Viewer...) */}
+          {showObjectViewer && selectedIds.length > 0 && (() => {
+            const selSet = new Set(selectedIds);
+            const list = entities.filter((e) => selSet.has(e.id));
+            const b = computeBounds(list, { includePaperSpace: true });
+            const spanX = Math.max(1e-6, b.maxX - b.minX);
+            const spanY = Math.max(1e-6, b.maxY - b.minY);
+            const pad = Math.max(spanX, spanY) * 0.14;
+            const vbW = spanX + pad * 2;
+            const vbH = spanY + pad * 2;
+            const minX = b.minX - pad;
+            const maxY = b.maxY + pad;
+            const sw = Math.max(vbW, vbH) / 140;
+            const totLen = list.reduce((s, e) => s + computeEntityLength(e), 0);
+            const totArea = list.reduce((s, e) => s + computeEntityArea(e), 0);
+            const usedLayers = Array.from(new Set(list.map((e) => e.layer)));
+            return (
+              <div className="absolute inset-0 z-50 bg-black/75 flex items-center justify-center p-3" onClick={() => setShowObjectViewer(false)}>
+                <div className="w-full max-w-lg rounded-2xl bg-[#10141c] border border-[#e2b859]/55 shadow-2xl overflow-hidden text-[#dce2ec]" onClick={(e) => e.stopPropagation()} dir="rtl">
+                  <div className="px-4 py-2.5 bg-[#181d27] border-b border-white/10 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <BoxSelect className="w-4 h-4 text-[#e2b859]" />
+                      <span className="font-display font-bold text-sm text-[#fae8b2]">Object Viewer · معاينة العنصر ({list.length})</span>
+                    </div>
+                    <button type="button" onClick={() => setShowObjectViewer(false)} className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="p-3 bg-[#1e242c] border-b border-white/10 flex items-center justify-center">
+                    <svg viewBox={`${minX} 0 ${vbW} ${vbH}`} className="w-full h-64 bg-[#1d232b] rounded-lg border border-white/10">
+                      {list.map((e) => {
+                        const col = e.color || layerColors[e.layer] || '#f3d78a';
+                        if (e.type === 'LINE') return <line key={e.id} x1={e.x1} y1={maxY - e.y1} x2={e.x2} y2={maxY - e.y2} stroke={col} strokeWidth={sw} strokeLinecap="round" />;
+                        if (e.type === 'CIRCLE') return <circle key={e.id} cx={e.cx} cy={maxY - e.cy} r={Math.max(sw * 0.4, e.r)} fill="none" stroke={col} strokeWidth={sw} />;
+                        if (e.type === 'ARC') {
+                          const r = Math.max(sw * 0.4, e.r);
+                          const a1 = (e.startAngle * Math.PI) / 180;
+                          const a2 = (e.endAngle * Math.PI) / 180;
+                          const x1 = e.cx + r * Math.cos(a1);
+                          const y1 = maxY - (e.cy + r * Math.sin(a1));
+                          const x2 = e.cx + r * Math.cos(a2);
+                          const y2 = maxY - (e.cy + r * Math.sin(a2));
+                          let sweep = e.endAngle - e.startAngle;
+                          while (sweep < 0) sweep += 360;
+                          const largeArc = sweep > 180 ? 1 : 0;
+                          return <path key={e.id} d={`M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 0 ${x2} ${y2}`} fill="none" stroke={col} strokeWidth={sw} />;
+                        }
+                        if (e.type === 'POINT') return <circle key={e.id} cx={e.x} cy={maxY - e.y} r={sw * 2} fill={col} />;
+                        if (e.type === 'TEXT') return <text key={e.id} x={e.x} y={maxY - e.y} fill={col} fontSize={Math.max(sw * 4, e.h)}>{e.text}</text>;
+                        const pts = e.points.map((p) => `${p.x},${maxY - p.y}`).join(' ');
+                        const fill = e.fillColor ? e.fillColor : 'none';
+                        return e.closed
+                          ? <polygon key={e.id} points={pts} fill={fill} fillOpacity={e.fillOpacity ?? 0.35} stroke={e.stroke === false ? 'none' : col} strokeWidth={sw} />
+                          : <polyline key={e.id} points={pts} fill="none" stroke={col} strokeWidth={sw} />;
+                      })}
+                    </svg>
+                  </div>
+                  <div className="p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]" dir="ltr">
+                    <div className="p-2 rounded bg-[#181d27] border border-white/10"><div className="text-[#9aa4b4] text-[10px]">Length</div><div className="font-mono font-bold text-[#fae8b2]">{totLen.toFixed(3)}</div></div>
+                    <div className="p-2 rounded bg-[#181d27] border border-white/10"><div className="text-[#9aa4b4] text-[10px]">Area</div><div className="font-mono font-bold text-[#4ade80]">{totArea.toFixed(3)}</div></div>
+                    <div className="p-2 rounded bg-[#181d27] border border-white/10"><div className="text-[#9aa4b4] text-[10px]">Width (ΔX)</div><div className="font-mono text-white">{(b.maxX - b.minX).toFixed(3)}</div></div>
+                    <div className="p-2 rounded bg-[#181d27] border border-white/10"><div className="text-[#9aa4b4] text-[10px]">Height (ΔY)</div><div className="font-mono text-white">{(b.maxY - b.minY).toFixed(3)}</div></div>
+                  </div>
+                  <div className="px-3 pb-3 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-[#9aa4b4] truncate">الطبقات: <span className="font-mono text-white">{usedLayers.join(', ')}</span></span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button type="button" onClick={() => { fitView(list, null, true); setShowObjectViewer(false); }} className="px-3 py-1.5 rounded-lg bg-[#e2b859] text-[#0a0805] font-display font-bold cursor-pointer">تكبير على العنصر</button>
+                      <button type="button" onClick={() => setShowObjectViewer(false)} className="px-3 py-1.5 rounded-lg border border-white/15 text-[#dce2ec] font-display cursor-pointer">إغلاق</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+          {/* Paste Special Modal (triggered from Clipboard -> Paste Special...) */}
+          {showPasteSpecial && (() => {
+            const clip = getClipboardData();
+            return (
+              <div className="absolute inset-0 z-50 bg-black/75 flex items-center justify-center p-3" onClick={() => setShowPasteSpecial(false)}>
+                <div className="w-full max-w-md rounded-2xl bg-[#10141c] border border-[#e2b859]/55 shadow-2xl overflow-hidden text-[#dce2ec]" onClick={(e) => e.stopPropagation()} dir="rtl">
+                  <div className="px-4 py-2.5 bg-[#181d27] border-b border-white/10 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <SlidersHorizontal className="w-4 h-4 text-[#e2b859]" />
+                      <span className="font-display font-bold text-sm text-[#fae8b2]">Paste Special · لصق خاص</span>
+                    </div>
+                    <button type="button" onClick={() => setShowPasteSpecial(false)} className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="p-4 space-y-3 text-xs">
+                    <div className="p-2.5 rounded-lg bg-[#181d27] border border-white/10 flex items-center justify-between">
+                      <span>العناصر المنسوخة: <strong className="text-[#fae8b2]">{clip.ents.length}</strong></span>
+                      <span className="text-[#9aa4b4] font-mono text-[11px] truncate max-w-[180px]" dir="ltr">{clip.file || '—'}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {([
+                        ['original', 'نفس الإحداثيات الأصلية'],
+                        ['custom', 'إحداثيات محددة (X, Y)'],
+                        ['offset', 'بإزاحة (dX, dY)'],
+                        ['block', 'لصق كبلوك (Block)'],
+                      ] as const).map(([m, label]) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setPsMode(m)}
+                          className={`py-2 px-2 rounded-lg border text-[11px] font-display font-semibold cursor-pointer ${
+                            psMode === m ? 'bg-[#e2b859] text-[#0a0805] border-[#fae8b2]' : 'bg-[#181d27] text-[#dce2ec] border-white/15'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {psMode === 'offset' && (
+                      <div className="grid grid-cols-2 gap-2" dir="ltr">
+                        <label><span className="text-[10px] text-[#9aa4b4]">dX</span><input type="number" step="0.5" value={psDx} onChange={(e) => setPsDx(e.target.value)} className="w-full h-8 px-2 rounded bg-[#181d27] border border-white/15 font-mono text-white" /></label>
+                        <label><span className="text-[10px] text-[#9aa4b4]">dY</span><input type="number" step="0.5" value={psDy} onChange={(e) => setPsDy(e.target.value)} className="w-full h-8 px-2 rounded bg-[#181d27] border border-white/15 font-mono text-white" /></label>
+                      </div>
+                    )}
+                    {psMode === 'custom' && (
+                      <div className="grid grid-cols-2 gap-2" dir="ltr">
+                        <label><span className="text-[10px] text-[#9aa4b4]">Target X</span><input type="number" step="0.5" value={psX} onChange={(e) => setPsX(e.target.value)} className="w-full h-8 px-2 rounded bg-[#181d27] border border-white/15 font-mono text-white" /></label>
+                        <label><span className="text-[10px] text-[#9aa4b4]">Target Y</span><input type="number" step="0.5" value={psY} onChange={(e) => setPsY(e.target.value)} className="w-full h-8 px-2 rounded bg-[#181d27] border border-white/15 font-mono text-white" /></label>
+                      </div>
+                    )}
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] text-[#9aa4b4]">تحويل وحدة اختياري حول نقطة الأصل (0,0) — اتركه 1× لو اللوحتين بنفس الإحداثيات:</div>
+                      <div className="flex flex-wrap gap-1" dir="ltr">
+                        {([
+                          ['1', '1× أصلي', false],
+                          ['0.001', '÷1000 (mm→m)', true],
+                          ['1000', '×1000 (m→mm)', true],
+                          ['0.01', '÷100 (cm→m)', true],
+                          ['100', '×100 (m→cm)', true],
+                        ] as const).map(([val, lbl, fromOrig]) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => { setPsScale(val); setPsScaleFromOrigin(fromOrig); }}
+                            className={`px-2 py-1 rounded-md text-[10px] font-mono border cursor-pointer ${
+                              psScale === val && psScaleFromOrigin === fromOrig
+                                ? 'bg-[#e2b859] text-[#0a0805] border-[#fae8b2] font-bold'
+                                : 'bg-[#181d27] text-[#dce2ec] border-white/15 hover:bg-white/10'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2" dir="ltr">
+                      <label><span className="text-[10px] text-[#9aa4b4]">Scale (×)</span><input type="number" step="0.001" min="0.0001" value={psScale} onChange={(e) => setPsScale(e.target.value)} className="w-full h-8 px-2 rounded bg-[#181d27] border border-white/15 font-mono text-white" /></label>
+                      <label><span className="text-[10px] text-[#9aa4b4]">Rotation (°)</span><input type="number" step="5" value={psRot} onChange={(e) => setPsRot(e.target.value)} className="w-full h-8 px-2 rounded bg-[#181d27] border border-white/15 font-mono text-white" /></label>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer text-[11px]">
+                      <input type="checkbox" checked={psActiveLayer} onChange={(e) => setPsActiveLayer(e.target.checked)} className="accent-[#e2b859]" />
+                      <span>إجبار اللصق على الطبقة النشطة ({activeLayer})</span>
+                    </label>
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const scale = parseFloat(psScale) || 1;
+                          const rot = parseFloat(psRot) || 0;
+                          const originSc = psScaleFromOrigin || (Math.abs(scale - 1) > 1e-9 && psMode === 'original');
+                          if (psMode === 'original') {
+                            pasteClipboardEntities({ mode: scale === 1 && rot === 0 && !psActiveLayer ? 'original' : 'special', dx: 0, dy: 0, scale, rot, useActiveLayer: psActiveLayer, scaleFromOrigin: originSc });
+                          } else if (psMode === 'offset') {
+                            pasteClipboardEntities({ mode: 'special', dx: parseFloat(psDx) || 0, dy: parseFloat(psDy) || 0, scale, rot, useActiveLayer: psActiveLayer, scaleFromOrigin: originSc });
+                          } else if (psMode === 'custom') {
+                            pasteClipboardEntities({ mode: 'point', targetPt: { x: parseFloat(psX) || 0, y: parseFloat(psY) || 0 }, scale, rot, useActiveLayer: psActiveLayer, scaleFromOrigin: originSc });
+                          } else {
+                            pasteClipboardEntities({ mode: 'block', scale, rot, useActiveLayer: psActiveLayer, scaleFromOrigin: originSc });
+                          }
+                          setShowPasteSpecial(false);
+                        }}
+                        className="px-4 py-1.5 rounded-lg bg-[#e2b859] text-[#0a0805] font-display font-bold cursor-pointer"
+                      >
+                        تنفيذ اللصق
+                      </button>
+                      <button type="button" onClick={() => setShowPasteSpecial(false)} className="px-3 py-1.5 rounded-lg border border-white/15 text-[#dce2ec] font-display cursor-pointer">
+                        إلغاء
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             );
@@ -5065,33 +6564,51 @@ export function AutoCadStudioScreen({
               <button type="button" onClick={() => setShowProps(false)} className="text-[#9aa4b4] hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
             </div>
 
-            {selectedIds.length > 1 ? (
+            {selectedIds.length > 1 ? (() => {
+              const typeCounts: Record<string, number> = {};
+              selectedEntities.forEach((e) => { typeCounts[e.type] = (typeCounts[e.type] || 0) + 1; });
+              const hasClosedPoly = selectedEntities.some((e) => e.type === 'POLYLINE' && e.closed);
+              const hasText = selectedEntities.some((e) => e.type === 'TEXT');
+              const applyMoveAll = (dx: number, dy: number) => {
+                const s = new Set(selectedIds);
+                commitEntities(entities.map((x) => (s.has(x.id) ? translateEntity(x, dx, dy) : x)));
+                pushLog(`MOVE ${selectedIds.length} object(s) by (${dx}, ${dy}).`);
+              };
+              const applyRotAll = (deg: number) => {
+                const s = new Set(selectedIds);
+                commitEntities(entities.map((x) => (s.has(x.id) ? rotateEntity(x, deg) : x)));
+                pushLog(`ROTATE ${selectedIds.length} object(s) by ${deg}°.`);
+              };
+              const applyScaleAll = (fac: number) => {
+                if (!Number.isFinite(fac) || fac <= 0) return;
+                const s = new Set(selectedIds);
+                commitEntities(entities.map((x) => (s.has(x.id) ? scaleEntity(x, fac) : x)));
+                pushLog(`SCALE ${selectedIds.length} object(s) by ${fac}×.`);
+              };
+              return (
               <div className="space-y-2.5 text-xs">
-                <div className="p-2.5 rounded-lg bg-[#10141c] border border-[#38bdf8]/40 space-y-1">
+                <div className="p-2.5 rounded-lg bg-[#10141c] border border-[#38bdf8]/40 space-y-1.5">
                   <div className="flex justify-between"><span className="text-[#9aa4b4]">العناصر المحددة</span><span className="font-mono font-bold text-[#38bdf8]">{selectedIds.length}</span></div>
                   <div className="flex justify-between"><span className="text-[#9aa4b4]">مجموع الأطوال</span><span className="font-mono text-[#fae8b2]">{selectedEntities.reduce((s, e) => s + computeEntityLength(e), 0).toFixed(2)} m</span></div>
                   <div className="flex justify-between"><span className="text-[#9aa4b4]">مجموع المساحات</span><span className="font-mono text-[#4ade80]">{selectedEntities.reduce((s, e) => s + computeEntityArea(e), 0).toFixed(2)} m²</span></div>
-                </div>
-                <div className="p-2 rounded-lg bg-[#10141c] border border-[#e2b859]/35 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-[#fae8b2]">اللون (للكل)</span>
-                    <button type="button" onClick={() => applyPropsToIds(selectedIds, { clearColor: true })} className="px-2 py-0.5 rounded bg-[#212734] border border-white/15 text-[10px] font-mono text-[#38bdf8] cursor-pointer">ByLayer</button>
-                  </div>
-                  <div className="grid grid-cols-8 gap-1">
-                    {CAD_COLOR_SWATCHES.map((sw) => (
-                      <button key={sw.hex} type="button" onClick={() => applyPropsToIds(selectedIds, { color: sw.hex })} title={sw.label} className="w-5 h-5 rounded border border-white/25 hover:scale-110 transition-transform cursor-pointer" style={{ backgroundColor: sw.hex }} />
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input type="color" defaultValue="#e2b859" onChange={(e) => applyPropsToIds(selectedIds, { color: e.target.value })} className="w-8 h-7 p-0 rounded border border-white/25 bg-transparent cursor-pointer shrink-0" title="لون مخصص" />
-                    <select onChange={(e) => { const v = e.target.value; if (!v) return; applyPropsToIds(selectedIds, v === 'ByLayer' ? { clearLinetype: true } : { linetype: v }); }} defaultValue="" className="flex-1 h-7 px-1.5 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white" dir="ltr">
-                      <option value="">نوع الخط</option>
-                      {CAD_LINETYPES.map((lt) => <option key={lt} value={lt}>{lt}</option>)}
-                    </select>
-                  </div>
+                  {Object.keys(typeCounts).length > 1 && (
+                    <div className="flex flex-wrap gap-1 pt-1 border-t border-white/10">
+                      {Object.entries(typeCounts).map(([tp, cnt]) => (
+                        <button
+                          key={tp}
+                          type="button"
+                          onClick={() => setSelectedIds(selectedEntities.filter((e) => e.type === tp).map((e) => e.id))}
+                          className="px-1.5 py-0.5 rounded bg-[#1d2432] hover:bg-[#0284c7]/40 border border-white/15 font-mono text-[10px] text-[#bae6fd] cursor-pointer"
+                          title="قصر التحديد على هذا النوع فقط"
+                        >
+                          {tp} ({cnt})
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <label className="block">
-                  <span className="text-[#9aa4b4] block mb-1">نقل الكل لطبقة:</span>
+                  <span className="text-[#9aa4b4] block mb-1">نقل الكل لطبقة (Layer):</span>
                   <select
                     onChange={(e) => {
                       const lay = e.target.value;
@@ -5105,9 +6622,80 @@ export function AutoCadStudioScreen({
                     {layers.map((l) => <option key={l} value={l}>{l}</option>)}
                   </select>
                 </label>
+                <div className="p-2 rounded-lg bg-[#10141c] border border-[#e2b859]/35 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-[#fae8b2]">اللون والخطوط (للكل)</span>
+                    <button type="button" onClick={() => applyPropsToIds(selectedIds, { clearColor: true, clearLinetype: true, clearLineweight: true })} className="px-2 py-0.5 rounded bg-[#212734] border border-white/15 text-[10px] font-mono text-[#38bdf8] cursor-pointer">ByLayer</button>
+                  </div>
+                  <div className="grid grid-cols-8 gap-1">
+                    {CAD_COLOR_SWATCHES.map((sw) => (
+                      <button key={sw.hex} type="button" onClick={() => applyPropsToIds(selectedIds, { color: sw.hex })} title={sw.label} className="w-5 h-5 rounded border border-white/25 hover:scale-110 transition-transform cursor-pointer" style={{ backgroundColor: sw.hex }} />
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-[11px] text-[#dce2ec] cursor-pointer">
+                      <span>مخصص:</span>
+                      <input type="color" defaultValue="#e2b859" onChange={(e) => applyPropsToIds(selectedIds, { color: e.target.value })} className="w-7 h-6 p-0 rounded border border-white/25 bg-transparent cursor-pointer shrink-0" />
+                    </label>
+                    <button type="button" onClick={() => applyPropsToIds(selectedIds, { clearColor: true })} className="px-2 py-0.5 rounded border border-white/15 text-[10px] text-[#9aa4b4] cursor-pointer">لون الطبقة</button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-white/10" dir="ltr">
+                    <label className="block">
+                      <span className="text-[10px] text-[#9aa4b4]">Linetype</span>
+                      <select onChange={(e) => { const v = e.target.value; if (!v) return; applyPropsToIds(selectedIds, v === 'ByLayer' ? { clearLinetype: true } : { linetype: v }); }} defaultValue="" className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white">
+                        <option value="">— keep —</option>
+                        {CAD_LINETYPES.map((lt) => <option key={lt} value={lt}>{lt}</option>)}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="text-[10px] text-[#9aa4b4]">Lineweight</span>
+                      <select onChange={(e) => { if (!e.target.value) return; const v = parseInt(e.target.value, 10); applyPropsToIds(selectedIds, v < 0 ? { clearLineweight: true } : { lineweight: v }); }} defaultValue="" className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white">
+                        <option value="">— keep —</option>
+                        {CAD_LINEWEIGHTS.map((lw) => <option key={lw.val} value={lw.val}>{lw.label}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  {hasClosedPoly && (
+                    <div className="pt-1 border-t border-white/10 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-[#9aa4b4]">تلوين داخلي (Fill)</span>
+                        <div className="flex items-center gap-1.5">
+                          <input type="color" defaultValue="#e2b859" onChange={(e) => applyPropsToIds(selectedEntities.filter((x) => x.type === 'POLYLINE' && x.closed).map((x) => x.id), { fillColor: e.target.value, fillOpacity: 0.55 })} className="w-7 h-6 p-0 rounded border border-white/25 bg-transparent cursor-pointer" />
+                          <button type="button" onClick={() => applyPropsToIds(selectedEntities.filter((x) => x.type === 'POLYLINE').map((x) => x.id), { clearFill: true })} className="px-1.5 py-0.5 rounded bg-red-900/40 text-red-200 text-[10px] cursor-pointer">إلغاء</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {hasText && (
+                    <label className="flex items-center justify-between gap-2 pt-1 border-t border-white/10" dir="ltr">
+                      <span className="text-[10px] text-[#9aa4b4]">Text H (all)</span>
+                      <input type="number" step="0.1" min="0.05" placeholder="0.5" onChange={(e) => { const h = parseFloat(e.target.value); if (!Number.isFinite(h) || h <= 0.01) return; const s = new Set(selectedIds); commitEntities(entities.map((x) => (s.has(x.id) && x.type === 'TEXT' ? { ...x, h } : x))); }} className="w-20 h-7 px-1.5 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-[#fae8b2]" />
+                    </label>
+                  )}
+                </div>
+                <div className="p-2 rounded-lg bg-[#10141c] border border-white/10 space-y-1.5" dir="ltr">
+                  <div className="text-[10px] font-bold text-[#9aa4b4] text-right" dir="rtl">تعديل وتحويل جماعي</div>
+                  <div className="flex items-center gap-1">
+                    <input value={propDx} onChange={(e) => setPropDx(e.target.value)} className="w-12 h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white" placeholder="dX" />
+                    <input value={propDy} onChange={(e) => setPropDy(e.target.value)} className="w-12 h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white" placeholder="dY" />
+                    <button type="button" onClick={() => applyMoveAll(parseFloat(propDx) || 0, parseFloat(propDy) || 0)} className="flex-1 h-7 rounded bg-[#212734] hover:bg-[#2d3546] text-[10px] font-display cursor-pointer">نقل الكل</button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <input value={propRot} onChange={(e) => setPropRot(e.target.value)} className="w-14 h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white" placeholder="°" />
+                    <button type="button" onClick={() => applyRotAll(parseFloat(propRot) || 45)} className="flex-1 h-7 rounded bg-[#212734] hover:bg-[#2d3546] text-[10px] font-display cursor-pointer">تدوير (°)</button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <input value={propScale} onChange={(e) => setPropScale(e.target.value)} className="w-14 h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white" placeholder="×" />
+                    <button type="button" onClick={() => applyScaleAll(parseFloat(propScale) || 1)} className="flex-1 h-7 rounded bg-[#212734] hover:bg-[#2d3546] text-[10px] font-display cursor-pointer">تكبير (×)</button>
+                  </div>
+                </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  <button type="button" onClick={() => setTool('move')} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">تحريك الكل</button>
-                  <button type="button" onClick={() => setTool('copy')} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">نسخ الكل</button>
+                  <button type="button" onClick={() => setTool('move')} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">تحريك بالماوس</button>
+                  <button type="button" onClick={() => setTool('copy')} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">نسخ بالماوس</button>
+                  <button type="button" onClick={() => { const selSet = new Set(selectedIds); commitEntities([...entities, ...entities.filter((x) => selSet.has(x.id)).map((t) => ({ ...mirrorEntityH(t), id: nextCadId('mr') }))]); pushLog('MIRROR created.'); }} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">عكس Mirror</button>
+                  <button type="button" onClick={() => executeCommand('REVERSE')} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">عكس الاتجاه</button>
+                  <button type="button" onClick={() => { const selSet = new Set(selectedIds); commitEntities([...entities.filter((e) => !selSet.has(e.id)), ...entities.filter((e) => selSet.has(e.id))]); pushLog('DRAWORDER: Front.'); }} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">للأمام Front</button>
+                  <button type="button" onClick={() => { const selSet = new Set(selectedIds); commitEntities([...entities.filter((e) => selSet.has(e.id)), ...entities.filter((e) => !selSet.has(e.id))]); pushLog('DRAWORDER: Back.'); }} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">للخلف Back</button>
                 </div>
                 <button
                   type="button"
@@ -5121,9 +6709,23 @@ export function AutoCadStudioScreen({
                   حذف المحدد ({selectedIds.length})
                 </button>
               </div>
-            ) : selectedEntity ? (
+              );
+            })() : selectedEntity ? (
               <div className="space-y-2.5 text-xs">
-                <div className="flex justify-between"><span className="text-[#9aa4b4]">النوع</span><span className="font-mono text-[#fae8b2]">{selectedEntity.type}</span></div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#9aa4b4]">النوع</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-[#0284c7]/20 border border-[#38bdf8]/40 font-mono text-[10px] text-[#bae6fd]">{selectedEntity.type}</span>
+                    <button
+                      type="button"
+                      onClick={() => commitEntities(entities.map((x) => (x.id === selectedEntity.id ? { ...x, isPaperSpace: !x.isPaperSpace } : x)))}
+                      className="px-1.5 py-0.5 rounded bg-[#212734] border border-white/15 font-mono text-[9px] text-[#e2b859] cursor-pointer"
+                      title="التبديل بين مساحة الرسم Model وصفحة الطباعة Paper"
+                    >
+                      {selectedEntity.isPaperSpace ? 'Paper' : 'Model'}
+                    </button>
+                  </div>
+                </div>
                 <label className="block">
                   <span className="text-[#9aa4b4] block mb-1">الطبقة (Layer)</span>
                   <select
@@ -5139,8 +6741,8 @@ export function AutoCadStudioScreen({
                     <span className="text-[11px] font-bold text-[#fae8b2]">اللون (Color)</span>
                     <button
                       type="button"
-                      onClick={() => applyPropsToIds([selectedEntity.id], { clearColor: true })}
-                      className={`px-2 py-0.5 rounded border text-[10px] font-mono cursor-pointer ${!selectedEntity.color ? 'border-[#e2b859] bg-[#e2b859]/20 text-[#fae8b2]' : 'border-white/15 bg-[#212734] text-[#38bdf8]'}`}
+                      onClick={() => applyPropsToIds([selectedEntity.id], { clearColor: true, clearLinetype: true, clearLineweight: true })}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-mono cursor-pointer ${!selectedEntity.color && !selectedEntity.linetype && selectedEntity.lineweight === undefined ? 'border-[#e2b859] bg-[#e2b859]/20 text-[#fae8b2]' : 'border-white/15 bg-[#212734] text-[#38bdf8]'}`}
                     >
                       ByLayer
                     </button>
@@ -5195,19 +6797,44 @@ export function AutoCadStudioScreen({
                     </label>
                   </div>
                   {selectedEntity.type === 'POLYLINE' && selectedEntity.closed && (
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
-                      <span className="text-[10px] text-[#9aa4b4]">تلوين داخلي (Fill)</span>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="color"
-                          value={selectedEntity.fillColor || selectedEntity.color || layerColors[selectedEntity.layer] || '#e2b859'}
-                          onChange={(e) => applyPropsToIds([selectedEntity.id], { fillColor: e.target.value, fillOpacity: selectedEntity.fillOpacity ?? 0.55 })}
-                          className="w-7 h-6 p-0 rounded border border-white/25 bg-transparent cursor-pointer"
-                        />
-                        {selectedEntity.fillColor && (
-                          <button type="button" onClick={() => applyPropsToIds([selectedEntity.id], { clearFill: true })} className="px-1.5 py-0.5 rounded bg-red-900/40 text-red-200 text-[10px] cursor-pointer">إلغاء</button>
-                        )}
+                    <div className="pt-1 border-t border-white/10 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-[#9aa4b4]">تلوين داخلي (Fill)</span>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="color"
+                            value={selectedEntity.fillColor || selectedEntity.color || layerColors[selectedEntity.layer] || '#e2b859'}
+                            onChange={(e) => applyPropsToIds([selectedEntity.id], { fillColor: e.target.value, fillOpacity: selectedEntity.fillOpacity ?? 0.55 })}
+                            className="w-7 h-6 p-0 rounded border border-white/25 bg-transparent cursor-pointer"
+                          />
+                          {selectedEntity.fillColor && (
+                            <button type="button" onClick={() => applyPropsToIds([selectedEntity.id], { clearFill: true })} className="px-1.5 py-0.5 rounded bg-red-900/40 text-red-200 text-[10px] cursor-pointer">إلغاء</button>
+                          )}
+                        </div>
                       </div>
+                      {selectedEntity.fillColor && (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10px] text-[#9aa4b4]">
+                            <span>الشفافية: {Math.round((selectedEntity.fillOpacity ?? 0.55) * 100)}%</span>
+                            <button
+                              type="button"
+                              onClick={() => commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POLYLINE' ? { ...x, stroke: x.stroke === false } : x)))}
+                              className="px-1.5 py-0.5 rounded bg-[#212734] border border-white/15 text-[10px] text-[#fae8b2] cursor-pointer"
+                            >
+                              {selectedEntity.stroke === false ? 'إظهار الإطار' : 'إخفاء الإطار'}
+                            </button>
+                          </div>
+                          <input
+                            type="range"
+                            min="0.05"
+                            max="1"
+                            step="0.05"
+                            value={selectedEntity.fillOpacity ?? 0.55}
+                            onChange={(e) => applyPropsToIds([selectedEntity.id], { fillColor: selectedEntity.fillColor!, fillOpacity: parseFloat(e.target.value) })}
+                            className="w-full accent-[#e2b859]"
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -5225,10 +6852,10 @@ export function AutoCadStudioScreen({
                           <input
                             type="number"
                             step="0.1"
-                            value={Number(len.toFixed(2))}
+                            value={Number(len.toFixed(3))}
                             onChange={(e) => {
                               const nextLen = parseFloat(e.target.value);
-                              if (!Number.isFinite(nextLen) || nextLen <= 0.01) return;
+                              if (!Number.isFinite(nextLen) || nextLen <= 0.001) return;
                               const rad = (ang * Math.PI) / 180;
                               updateLine({ x2: selectedEntity.x1 + nextLen * Math.cos(rad), y2: selectedEntity.y1 + nextLen * Math.sin(rad) });
                             }}
@@ -5254,20 +6881,25 @@ export function AutoCadStudioScreen({
                       <div className="grid grid-cols-2 gap-1.5">
                         <label className="block">
                           <span className="text-[10px] text-[#9aa4b4]">X1</span>
-                          <input type="number" step="0.1" value={Number(selectedEntity.x1.toFixed(2))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateLine({ x1: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
+                          <input type="number" step="0.1" value={Number(selectedEntity.x1.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateLine({ x1: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
                         </label>
                         <label className="block">
                           <span className="text-[10px] text-[#9aa4b4]">Y1</span>
-                          <input type="number" step="0.1" value={Number(selectedEntity.y1.toFixed(2))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateLine({ y1: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
+                          <input type="number" step="0.1" value={Number(selectedEntity.y1.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateLine({ y1: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
                         </label>
                         <label className="block">
                           <span className="text-[10px] text-[#9aa4b4]">X2</span>
-                          <input type="number" step="0.1" value={Number(selectedEntity.x2.toFixed(2))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateLine({ x2: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
+                          <input type="number" step="0.1" value={Number(selectedEntity.x2.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateLine({ x2: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
                         </label>
                         <label className="block">
                           <span className="text-[10px] text-[#9aa4b4]">Y2</span>
-                          <input type="number" step="0.1" value={Number(selectedEntity.y2.toFixed(2))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateLine({ y2: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
+                          <input type="number" step="0.1" value={Number(selectedEntity.y2.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateLine({ y2: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
                         </label>
+                      </div>
+                      <div className="flex items-center justify-between font-mono text-[10px] text-[#9aa4b4]">
+                        <span>ΔX: {(selectedEntity.x2 - selectedEntity.x1).toFixed(2)}</span>
+                        <span>ΔY: {(selectedEntity.y2 - selectedEntity.y1).toFixed(2)}</span>
+                        <button type="button" onClick={() => updateLine({ x1: selectedEntity.x2, y1: selectedEntity.y2, x2: selectedEntity.x1, y2: selectedEntity.y1 })} className="px-1.5 py-0.5 rounded bg-[#212734] text-[#fae8b2] cursor-pointer">Reverse</button>
                       </div>
                     </div>
                   );
@@ -5275,14 +6907,67 @@ export function AutoCadStudioScreen({
                 {selectedEntity.type === 'CIRCLE' && (
                   <div className="p-2 rounded-lg bg-[#10141c] border border-[#38bdf8]/30 space-y-1.5 text-[11px]" dir="ltr">
                     <div className="grid grid-cols-2 gap-1.5">
-                      <label><span className="text-[10px] text-[#9aa4b4]">Radius (m)</span>
-                        <input type="number" step="0.1" value={Number(selectedEntity.r.toFixed(2))} onChange={(e) => { const r = parseFloat(e.target.value); if (Number.isFinite(r) && r > 0.05) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'CIRCLE' ? { ...x, r } : x))); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/15 font-mono text-[#bae6fd]" />
+                      <label><span className="text-[10px] text-[#9aa4b4]">Center X</span>
+                        <input type="number" step="0.1" value={Number(selectedEntity.cx.toFixed(3))} onChange={(e) => { const cx = parseFloat(e.target.value); if (Number.isFinite(cx)) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'CIRCLE' ? { ...x, cx } : x))); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
                       </label>
-                      <div><span className="text-[10px] text-[#9aa4b4] block">Area (m²)</span><div className="h-7 flex items-center font-mono text-[#4ade80]">{computeEntityArea(selectedEntity).toFixed(2)}</div></div>
+                      <label><span className="text-[10px] text-[#9aa4b4]">Center Y</span>
+                        <input type="number" step="0.1" value={Number(selectedEntity.cy.toFixed(3))} onChange={(e) => { const cy = parseFloat(e.target.value); if (Number.isFinite(cy)) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'CIRCLE' ? { ...x, cy } : x))); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
+                      </label>
+                      <label><span className="text-[10px] text-[#9aa4b4]">Radius (m)</span>
+                        <input type="number" step="0.1" value={Number(selectedEntity.r.toFixed(3))} onChange={(e) => { const r = parseFloat(e.target.value); if (Number.isFinite(r) && r > 0.001) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'CIRCLE' ? { ...x, r } : x))); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/15 font-mono text-[#bae6fd]" />
+                      </label>
+                      <label><span className="text-[10px] text-[#9aa4b4]">Diameter (m)</span>
+                        <input type="number" step="0.1" value={Number((selectedEntity.r * 2).toFixed(3))} onChange={(e) => { const d = parseFloat(e.target.value); if (Number.isFinite(d) && d > 0.002) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'CIRCLE' ? { ...x, r: d / 2 } : x))); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/15 font-mono text-[#fae8b2]" />
+                      </label>
                     </div>
                     <div className="flex justify-between font-mono text-[#9aa4b4] text-[10px]">
-                      <span>D: {(selectedEntity.r * 2).toFixed(2)}m</span>
+                      <span>Area: {computeEntityArea(selectedEntity).toFixed(2)}m²</span>
                       <span>C: {(selectedEntity.r * 2 * Math.PI).toFixed(2)}m</span>
+                    </div>
+                  </div>
+                )}
+                {selectedEntity.type === 'ARC' && (() => {
+                  const sweep = ((selectedEntity.endAngle - selectedEntity.startAngle) % 360 + 360) % 360 || 360;
+                  const arcLen = selectedEntity.r * (sweep * Math.PI) / 180;
+                  const updateArc = (patch: Partial<{ cx: number; cy: number; r: number; startAngle: number; endAngle: number }>) => {
+                    commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'ARC' ? { ...x, ...patch } : x)));
+                  };
+                  return (
+                    <div className="p-2 rounded-lg bg-[#10141c] border border-[#38bdf8]/30 space-y-1.5 text-[11px]" dir="ltr">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label><span className="text-[10px] text-[#9aa4b4]">Center X</span>
+                          <input type="number" step="0.1" value={Number(selectedEntity.cx.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateArc({ cx: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
+                        </label>
+                        <label><span className="text-[10px] text-[#9aa4b4]">Center Y</span>
+                          <input type="number" step="0.1" value={Number(selectedEntity.cy.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateArc({ cy: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-white" />
+                        </label>
+                        <label><span className="text-[10px] text-[#9aa4b4]">Radius (m)</span>
+                          <input type="number" step="0.1" value={Number(selectedEntity.r.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v) && v > 0.001) updateArc({ r: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/15 font-mono text-[#bae6fd]" />
+                        </label>
+                        <div><span className="text-[10px] text-[#9aa4b4] block">Arc Len</span><div className="h-7 flex items-center font-mono text-[#4ade80]">{arcLen.toFixed(2)}m</div></div>
+                        <label><span className="text-[10px] text-[#9aa4b4]">Start °</span>
+                          <input type="number" step="5" value={Number(selectedEntity.startAngle.toFixed(1))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateArc({ startAngle: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-[#fae8b2]" />
+                        </label>
+                        <label><span className="text-[10px] text-[#9aa4b4]">End °</span>
+                          <input type="number" step="5" value={Number(selectedEntity.endAngle.toFixed(1))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateArc({ endAngle: v }); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/10 font-mono text-[11px] text-[#fae8b2]" />
+                        </label>
+                      </div>
+                      <div className="text-[10px] font-mono text-[#9aa4b4]">Total Angle: {sweep.toFixed(1)}°</div>
+                    </div>
+                  );
+                })()}
+                {selectedEntity.type === 'POINT' && (
+                  <div className="p-2 rounded-lg bg-[#10141c] border border-[#38bdf8]/30 space-y-1.5 text-[11px]" dir="ltr">
+                    <div className="grid grid-cols-3 gap-1">
+                      <label><span className="text-[9px] text-[#9aa4b4]">X (E)</span>
+                        <input type="number" step="0.1" value={Number(selectedEntity.x.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POINT' ? { ...x, x: v } : x))); }} className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-white" />
+                      </label>
+                      <label><span className="text-[9px] text-[#9aa4b4]">Y (N)</span>
+                        <input type="number" step="0.1" value={Number(selectedEntity.y.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POINT' ? { ...x, y: v } : x))); }} className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-white" />
+                      </label>
+                      <label><span className="text-[9px] text-[#9aa4b4]">Z (Elev)</span>
+                        <input type="number" step="0.1" value={Number((selectedEntity.z ?? 0).toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POINT' ? { ...x, z: v } : x))); }} className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-[#4ade80]" />
+                      </label>
                     </div>
                   </div>
                 )}
@@ -5291,32 +6976,91 @@ export function AutoCadStudioScreen({
                     <div className="flex justify-between font-mono"><span className="text-[#9aa4b4]">Vertices</span><span>{selectedEntity.points.length}</span></div>
                     <div className="flex justify-between font-mono"><span className="text-[#9aa4b4]">Perimeter</span><span className="text-[#fae8b2]">{computeEntityLength(selectedEntity).toFixed(2)} m</span></div>
                     {selectedEntity.closed && <div className="flex justify-between font-mono"><span className="text-[#9aa4b4]">Area</span><span className="text-[#4ade80]">{computeEntityArea(selectedEntity).toFixed(2)} m²</span></div>}
-                    <div className="grid grid-cols-2 gap-1.5 pt-1">
-                      <button type="button" onClick={() => commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POLYLINE' ? { ...x, closed: !x.closed } : x)))} className="h-7 rounded bg-[#212734] text-white cursor-pointer">{selectedEntity.closed ? 'Open' : 'Close'}</button>
-                      <button type="button" onClick={() => { const segs = explodeEntityToLines(selectedEntity); if (segs) { commitEntities([...entities.filter((x) => x.id !== selectedEntity.id), ...segs]); setSelectedIds(segs.map((s) => s.id)); } }} className="h-7 rounded bg-purple-500/25 border border-purple-400/40 text-purple-200 cursor-pointer">Explode</button>
+                    <div className="grid grid-cols-3 gap-1 pt-1">
+                      <button type="button" onClick={() => commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POLYLINE' ? { ...x, closed: !x.closed } : x)))} className="h-7 rounded bg-[#212734] text-white text-[10px] cursor-pointer">{selectedEntity.closed ? 'Open' : 'Close'}</button>
+                      <button type="button" onClick={() => commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POLYLINE' ? { ...x, points: [...x.points].reverse() } : x)))} className="h-7 rounded bg-[#212734] text-[#fae8b2] text-[10px] cursor-pointer">Reverse</button>
+                      <button type="button" onClick={() => { const segs = explodeEntityToLines(selectedEntity); if (segs) { commitEntities([...entities.filter((x) => x.id !== selectedEntity.id), ...segs]); setSelectedIds(segs.map((s) => s.id)); } }} className="h-7 rounded bg-purple-500/25 border border-purple-400/40 text-purple-200 text-[10px] cursor-pointer">Explode</button>
                     </div>
+                    {selectedEntity.points.length <= 16 && (
+                      <div className="max-h-28 overflow-y-auto pt-1 border-t border-white/10 space-y-1">
+                        {selectedEntity.points.map((pt, vi) => (
+                          <div key={vi} className="grid grid-cols-[18px_1fr_1fr] gap-1 items-center">
+                            <span className="font-mono text-[9px] text-[#9aa4b4]">{vi + 1}</span>
+                            <input type="number" step="0.1" value={Number(pt.x.toFixed(2))} onChange={(e) => { const v = parseFloat(e.target.value); if (!Number.isFinite(v)) return; commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POLYLINE' ? { ...x, points: x.points.map((p, k) => (k === vi ? { ...p, x: v } : p)) } : x))); }} className="h-6 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-white" />
+                            <input type="number" step="0.1" value={Number(pt.y.toFixed(2))} onChange={(e) => { const v = parseFloat(e.target.value); if (!Number.isFinite(v)) return; commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POLYLINE' ? { ...x, points: x.points.map((p, k) => (k === vi ? { ...p, y: v } : p)) } : x))); }} className="h-6 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-white" />
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
                 {selectedEntity.type === 'TEXT' && (
                   <div className="p-2 rounded-lg bg-[#10141c] border border-[#38bdf8]/30 space-y-1.5">
-                    <input value={selectedEntity.text} onChange={(e) => commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'TEXT' ? { ...x, text: e.target.value } : x)))} className="w-full h-8 px-2 rounded bg-[#181d27] border border-white/15 text-xs text-white" />
-                    <label className="block" dir="ltr"><span className="text-[10px] text-[#9aa4b4]">Height</span>
-                      <input type="number" step="0.05" value={selectedEntity.h} onChange={(e) => { const h = parseFloat(e.target.value); if (Number.isFinite(h) && h > 0.1) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'TEXT' ? { ...x, h } : x))); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/15 font-mono text-[11px] text-[#fae8b2]" />
-                    </label>
+                    <textarea
+                      rows={2}
+                      value={selectedEntity.text}
+                      onChange={(e) => commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'TEXT' ? { ...x, text: e.target.value } : x)))}
+                      className="w-full p-1.5 rounded bg-[#181d27] border border-white/15 text-xs text-white resize-y"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5" dir="ltr">
+                      <label><span className="text-[10px] text-[#9aa4b4]">Height</span>
+                        <input type="number" step="0.05" value={Number(selectedEntity.h.toFixed(3))} onChange={(e) => { const h = parseFloat(e.target.value); if (Number.isFinite(h) && h > 0.01) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'TEXT' ? { ...x, h } : x))); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/15 font-mono text-[11px] text-[#fae8b2]" />
+                      </label>
+                      <label><span className="text-[10px] text-[#9aa4b4]">Rotation °</span>
+                        <input type="number" step="5" value={Number((selectedEntity.rotation ?? 0).toFixed(1))} onChange={(e) => { const rotation = parseFloat(e.target.value); if (Number.isFinite(rotation)) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'TEXT' ? { ...x, rotation } : x))); }} className="w-full h-7 px-1.5 rounded bg-[#181d27] border border-white/15 font-mono text-[11px] text-[#bae6fd]" />
+                      </label>
+                      <label><span className="text-[10px] text-[#9aa4b4]">H-Align</span>
+                        <select value={selectedEntity.hAlign || 'left'} onChange={(e) => commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'TEXT' ? { ...x, hAlign: e.target.value as 'left' | 'center' | 'right' } : x)))} className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white">
+                          <option value="left">left</option>
+                          <option value="center">center</option>
+                          <option value="right">right</option>
+                        </select>
+                      </label>
+                      <label><span className="text-[10px] text-[#9aa4b4]">V-Align</span>
+                        <select value={selectedEntity.vAlign || 'baseline'} onChange={(e) => commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'TEXT' ? { ...x, vAlign: e.target.value as 'top' | 'middle' | 'bottom' | 'baseline' } : x)))} className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white">
+                          <option value="baseline">baseline</option>
+                          <option value="top">top</option>
+                          <option value="middle">middle</option>
+                          <option value="bottom">bottom</option>
+                        </select>
+                      </label>
+                      <label><span className="text-[10px] text-[#9aa4b4]">X</span>
+                        <input type="number" step="0.1" value={Number(selectedEntity.x.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'TEXT' ? { ...x, x: v } : x))); }} className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-white" />
+                      </label>
+                      <label><span className="text-[10px] text-[#9aa4b4]">Y</span>
+                        <input type="number" step="0.1" value={Number(selectedEntity.y.toFixed(3))} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'TEXT' ? { ...x, y: v } : x))); }} className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-white" />
+                      </label>
+                    </div>
                   </div>
                 )}
+                <div className="p-2 rounded-lg bg-[#10141c] border border-white/10 space-y-1.5" dir="ltr">
+                  <div className="text-[10px] font-bold text-[#9aa4b4] text-right" dir="rtl">نقل / تدوير / تكبير دقيق</div>
+                  <div className="flex items-center gap-1">
+                    <input value={propDx} onChange={(e) => setPropDx(e.target.value)} className="w-12 h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white" placeholder="dX" />
+                    <input value={propDy} onChange={(e) => setPropDy(e.target.value)} className="w-12 h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white" placeholder="dY" />
+                    <button type="button" onClick={() => commitEntities(entities.map((x) => (x.id === selectedEntity.id ? translateEntity(x, parseFloat(propDx) || 0, parseFloat(propDy) || 0) : x)))} className="flex-1 h-7 rounded bg-[#212734] hover:bg-[#2d3546] text-[10px] font-display cursor-pointer">نقل</button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <input value={propRot} onChange={(e) => setPropRot(e.target.value)} className="w-14 h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white" placeholder="°" />
+                    <button type="button" onClick={() => commitEntities(entities.map((x) => (x.id === selectedEntity.id ? rotateEntity(x, parseFloat(propRot) || 45) : x)))} className="flex-1 h-7 rounded bg-[#212734] hover:bg-[#2d3546] text-[10px] font-display cursor-pointer">تدوير (°)</button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <input value={propScale} onChange={(e) => setPropScale(e.target.value)} className="w-14 h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white" placeholder="×" />
+                    <button type="button" onClick={() => { const f = parseFloat(propScale); if (Number.isFinite(f) && f > 0) commitEntities(entities.map((x) => (x.id === selectedEntity.id ? scaleEntity(x, f) : x))); }} className="flex-1 h-7 rounded bg-[#212734] hover:bg-[#2d3546] text-[10px] font-display cursor-pointer">تكبير (×)</button>
+                  </div>
+                </div>
                 <div className="grid grid-cols-2 gap-1.5 pt-1">
-                  <button type="button" onClick={() => commitEntities(entities.map((x) => (x.id === selectedEntity.id ? translateEntity(x, 1, 0) : x)))} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">+1م X</button>
-                  <button type="button" onClick={() => commitEntities(entities.map((x) => (x.id === selectedEntity.id ? translateEntity(x, 0, 1) : x)))} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">+1م Y</button>
-                  <button type="button" onClick={() => commitEntities(entities.map((x) => (x.id === selectedEntity.id ? rotateEntity(x, 45) : x)))} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">تدوير 45°</button>
+                  <button type="button" onClick={() => commitEntities([...entities, { ...mirrorEntityH(selectedEntity), id: nextCadId('mr') }])} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">عكس Mirror</button>
                   <button type="button" onClick={() => commitEntities([...entities, translateEntity({ ...selectedEntity, id: nextCadId('cp') }, 1, 1)])} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">نسخ</button>
+                  <button type="button" onClick={() => { commitEntities([...entities.filter((e) => e.id !== selectedEntity.id), selectedEntity]); pushLog('DRAWORDER: Front.'); }} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">للأمام Front</button>
+                  <button type="button" onClick={() => { commitEntities([selectedEntity, ...entities.filter((e) => e.id !== selectedEntity.id)]); pushLog('DRAWORDER: Back.'); }} className="h-8 rounded bg-[#212734] hover:bg-[#2d3546] cursor-pointer">للخلف Back</button>
                 </div>
                 <button type="button" onClick={() => { commitEntities(entities.filter((x) => x.id !== selectedEntity.id)); setSelectedIds([]); }} className="w-full h-8 rounded border border-red-500/40 text-red-300 hover:bg-red-900/30 cursor-pointer">
                   حذف العنصر
                 </button>
               </div>
             ) : (
-              <p className="text-xs text-[#9aa4b4] leading-relaxed">اختر أداة «تحديد» أو «نافذة تحديد» (أزرق: كامل بالداخل، أخضر: تقاطع) لعرض وتعديل الخصائص.</p>
+              <p className="text-xs text-[#9aa4b4] leading-relaxed">اختر أداة «تحديد» أو «نافذة تحديد» (أزرق: كامل بالداخل، أخضر: تقاطع) لعرض وتعديل كل خصائص أي عنصر أو مجموعة عناصر.</p>
             )}
 
             {cadFiles.length > 0 && (

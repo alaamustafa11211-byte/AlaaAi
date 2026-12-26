@@ -60,6 +60,7 @@ export interface ParsedDxf {
   pdmode?: number;
   pdsize?: number;
   insunits?: number;
+  insbase?: { x: number; y: number };
   ltscale?: number;
   modelCount: number;
   paperCount: number;
@@ -509,6 +510,8 @@ export function parseAsciiDxf(content: string): ParsedDxf {
   let pdmode: number | undefined;
   let pdsize: number | undefined;
   let insunits: number | undefined;
+  let insbaseX: number | undefined;
+  let insbaseY: number | undefined;
   let ltscale: number | undefined;
   let modelCount = 0;
   let paperCount = 0;
@@ -752,6 +755,12 @@ export function parseAsciiDxf(content: string): ParsedDxf {
         } else if (activeVar === '$INSUNITS' && code === 70) {
           const n = parseInt(val, 10);
           if (Number.isFinite(n)) insunits = n;
+        } else if (activeVar === '$INSBASE' && code === 10) {
+          const n = parseFloat(val);
+          if (Number.isFinite(n)) insbaseX = n;
+        } else if (activeVar === '$INSBASE' && code === 20) {
+          const n = parseFloat(val);
+          if (Number.isFinite(n)) insbaseY = n;
         } else if (activeVar === '$LTSCALE' && code === 40) {
           const n = parseFloat(val);
           if (Number.isFinite(n) && n > 0) ltscale = n;
@@ -1389,6 +1398,10 @@ export function parseAsciiDxf(content: string): ParsedDxf {
     pdmode,
     pdsize,
     insunits,
+    insbase:
+      insbaseX !== undefined || insbaseY !== undefined
+        ? { x: insbaseX ?? 0, y: insbaseY ?? 0 }
+        : undefined,
     ltscale,
     modelCount,
     paperCount,

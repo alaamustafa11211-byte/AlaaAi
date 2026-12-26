@@ -525,26 +525,18 @@ export function parseSurveyTextToEntities(text: string): {
 
   if (parsed.length === 0) throw new Error('لم يتم العثور على نقاط إحداثيات صالحة في الملف');
 
-  const avgX = parsed.reduce((s, p) => s + p.x, 0) / parsed.length;
-  const avgY = parsed.reduce((s, p) => s + p.y, 0) / parsed.length;
-  const needShift = Math.abs(avgX) > 2000 || Math.abs(avgY) > 2000;
-  const sx = needShift ? avgX : 0;
-  const sy = needShift ? avgY : 0;
-
   const entities: DxfEntity[] = [];
   for (const p of parsed) {
-    const px = p.x - sx;
-    const py = p.y - sy;
-    entities.push({ id: nextCadId('sp'), type: 'POINT', layer: 'SURVEY_PTS', x: px, y: py, z: p.z });
+    entities.push({ id: nextCadId('sp'), type: 'POINT', layer: 'SURVEY_PTS', x: p.x, y: p.y, z: p.z });
     const lbl = p.z !== undefined ? `${p.name} (${p.z.toFixed(2)})` : p.name;
-    entities.push({ id: nextCadId('st'), type: 'TEXT', layer: 'SURVEY_LBL', x: px + 0.35, y: py + 0.35, h: 0.45, text: lbl });
+    entities.push({ id: nextCadId('st'), type: 'TEXT', layer: 'SURVEY_LBL', x: p.x + 0.35, y: p.y + 0.35, h: 0.45, text: lbl });
   }
 
   return {
     entities,
     layers: ['SURVEY_PTS', 'SURVEY_LBL'],
     pointCount: parsed.length,
-    shiftedNote: needShift ? ` (تم ترحيل الأصل من ${avgX.toFixed(0)}, ${avgY.toFixed(0)})` : '',
+    shiftedNote: '',
   };
 }
 
