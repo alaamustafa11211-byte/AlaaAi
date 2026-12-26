@@ -65,6 +65,11 @@ import {
   FolderOpen,
   ChevronLeft,
   ChevronRight,
+  Palette,
+  Search,
+  ClipboardCopy,
+  ClipboardPaste,
+  RotateCcw,
 } from 'lucide-react';
 import { CadFileRecord } from '../types';
 import {
@@ -197,6 +202,8 @@ type CadTool =
   | 'stretch'
   | 'arrayrect'
   | 'arraypolar'
+  | 'solid'
+  | 'layoff'
   | 'dist'
   | 'area'
   | 'erase';
@@ -290,6 +297,19 @@ const CAD_COMMANDS: CadCmdDef[] = [
   { cmd: 'OPEN', alias: 'OPEN', label: 'فتح ملف DWG / DXF / PDF', syntax: 'OPEN' },
   { cmd: 'EXPORT', alias: 'PLOT', label: 'حفظ ومشاركة بجميع الصيغ', syntax: 'EXPORT | PDF | SVG | PNG' },
   { cmd: 'PNG', alias: 'PNG', label: 'تصدير صورة المخطط PNG', syntax: 'PNG' },
+  { cmd: 'COLOR', alias: 'COL', label: 'تغيير لون العنصر المحدد أو لون الرسم', syntax: 'COL [#hex|red|bylayer]' },
+  { cmd: 'CHPROP', alias: 'CH', label: 'تعديل الخصائص (لون/طبقة/خط/سُمك)', syntax: 'CH' },
+  { cmd: 'PROPERTIES', alias: 'PR', label: 'فتح/إغلاق لوحة الخصائص', syntax: 'PR | MO' },
+  { cmd: 'SETBYLAYER', alias: 'SBL', label: 'إرجاع لون وخط المحدد للطبقة', syntax: 'SBL' },
+  { cmd: 'SOLID', alias: 'SO', label: 'رسم مستطيل ملوّن مصمت (Solid Fill)', syntax: 'SO (ركنين)' },
+  { cmd: 'LAYOFF', alias: 'LO', label: 'إخفاء طبقة العنصر المنقور عليه', syntax: 'LO' },
+  { cmd: 'COPYBASE', alias: 'CB', label: 'نسخ العناصر للحافظة الداخلية', syntax: 'CB' },
+  { cmd: 'PASTECLIP', alias: 'PASTE', label: 'لصق العناصر المنسوخة في اللوحة', syntax: 'PASTE' },
+  { cmd: 'FIND', alias: 'FI', label: 'بحث وتحديد النصوص داخل اللوحة', syntax: 'FIND نص' },
+  { cmd: 'TEXTEDIT', alias: 'ED', label: 'تعديل النص المحدد مباشرة', syntax: 'ED' },
+  { cmd: 'REVERSE', alias: 'REV', label: 'عكس اتجاه نقاط الـ Polyline', syntax: 'REV' },
+  { cmd: 'FLATTEN', alias: 'FLAT', label: 'تصفير الارتفاعات Z لكل اللوحة', syntax: 'FLAT' },
+  { cmd: 'OOPS', alias: 'OOPS', label: 'استرجاع آخر عناصر تم حذفها', syntax: 'OOPS' },
   { cmd: 'HELP', alias: 'HELP', label: 'عرض جميع الأوامر', syntax: 'HELP' },
 ];
 
@@ -308,6 +328,57 @@ const DEFAULT_LAYER_COLORS: Record<string, string> = {
   DRAW: '#f3d78a',
   HATCH: '#94a3b8',
   '0': '#ffffff',
+};
+
+const CAD_COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
+  { hex: '#ef4444', label: 'أحمر' },
+  { hex: '#facc15', label: 'أصفر' },
+  { hex: '#22c55e', label: 'أخضر' },
+  { hex: '#06b6d4', label: 'سماوي' },
+  { hex: '#3b82f6', label: 'أزرق' },
+  { hex: '#d946ef', label: 'ماجنتا' },
+  { hex: '#ffffff', label: 'أبيض' },
+  { hex: '#94a3b8', label: 'رمادي' },
+  { hex: '#f97316', label: 'برتقالي' },
+  { hex: '#84cc16', label: 'ليموني' },
+  { hex: '#e2b859', label: 'ذهبي' },
+  { hex: '#a855f7', label: 'بنفسجي' },
+  { hex: '#b45309', label: 'بني' },
+  { hex: '#f472b6', label: 'وردي' },
+  { hex: '#14b8a6', label: 'تركواز' },
+  { hex: '#111827', label: 'أسود' },
+];
+
+const CAD_LINETYPES = ['ByLayer', 'CONTINUOUS', 'DASHED', 'HIDDEN', 'CENTER', 'DASHDOT', 'PHANTOM', 'DOT'] as const;
+const CAD_LINEWEIGHTS: Array<{ val: number; label: string }> = [
+  { val: -1, label: 'ByLayer' },
+  { val: 9, label: '0.09 mm' },
+  { val: 15, label: '0.15 mm' },
+  { val: 25, label: '0.25 mm' },
+  { val: 35, label: '0.35 mm' },
+  { val: 50, label: '0.50 mm' },
+  { val: 70, label: '0.70 mm' },
+  { val: 100, label: '1.00 mm' },
+  { val: 140, label: '1.40 mm' },
+];
+
+const NAMED_CAD_COLORS: Record<string, string> = {
+  RED: '#ef4444',
+  YELLOW: '#facc15',
+  GREEN: '#22c55e',
+  CYAN: '#06b6d4',
+  BLUE: '#3b82f6',
+  MAGENTA: '#d946ef',
+  WHITE: '#ffffff',
+  GRAY: '#94a3b8',
+  GREY: '#94a3b8',
+  ORANGE: '#f97316',
+  GOLD: '#e2b859',
+  PURPLE: '#a855f7',
+  PINK: '#f472b6',
+  TEAL: '#14b8a6',
+  BROWN: '#b45309',
+  BLACK: '#111827',
 };
 
 function distToEntity(e: DxfEntity, x: number, y: number): number {
@@ -595,8 +666,18 @@ export function AutoCadStudioScreen({
   const [chamferFirstId, setChamferFirstId] = useState<string | null>(null);
   const [joinFirstId, setJoinFirstId] = useState<string | null>(null);
   const [angularFirstId, setAngularFirstId] = useState<string | null>(null);
-  const [matchSrcEnt, setMatchSrcEnt] = useState<{ layer: string; color?: string } | null>(null);
+  const [matchSrcEnt, setMatchSrcEnt] = useState<{
+    layer: string;
+    color?: string;
+    fillColor?: string;
+    linetype?: string;
+    lineweight?: number;
+  } | null>(null);
   const [dimContLast, setDimContLast] = useState<{ x: number; y: number } | null>(null);
+  const [activeColor, setActiveColor] = useState<string>('bylayer');
+  const [showColorPopover, setShowColorPopover] = useState(false);
+  const [clipboardEnts, setClipboardEnts] = useState<DxfEntity[]>([]);
+  const [findQuery, setFindQuery] = useState('');
 
   const [draftStart, setDraftStart] = useState<{ x: number; y: number } | null>(null);
   const [polyDraft, setPolyDraft] = useState<Array<{ x: number; y: number }>>([]);
@@ -672,6 +753,8 @@ export function AutoCadStudioScreen({
     underlay,
     pointStyle,
     spaceFilter,
+    activeLayer,
+    activeColor,
   });
   stateRef.current = {
     entities,
@@ -702,6 +785,8 @@ export function AutoCadStudioScreen({
     underlay,
     pointStyle,
     spaceFilter,
+    activeLayer,
+    activeColor,
   };
 
   const updateCoordsDom = (wp: { x: number; y: number }) => {
@@ -838,6 +923,74 @@ export function AutoCadStudioScreen({
     setEntities(next);
   };
 
+  const withActiveColor = <T extends DxfEntity>(ent: T): T =>
+    activeColor !== 'bylayer' ? { ...ent, color: activeColor } : ent;
+
+  const applyPropsToIds = (
+    ids: string[],
+    patch: {
+      color?: string;
+      clearColor?: boolean;
+      linetype?: string;
+      clearLinetype?: boolean;
+      lineweight?: number;
+      clearLineweight?: boolean;
+      fillColor?: string;
+      clearFill?: boolean;
+      fillOpacity?: number;
+      layer?: string;
+    }
+  ) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    commitEntities(
+      entities.map((x) => {
+        if (!idSet.has(x.id)) return x;
+        const next: DxfEntity = { ...x };
+        if (patch.layer !== undefined) next.layer = patch.layer;
+        if (patch.clearColor) {
+          delete next.color;
+          if (next.type === 'POLYLINE' && next.fillColor) next.fillColor = layerColors[next.layer] || '#94a3b8';
+        } else if (patch.color !== undefined) {
+          next.color = patch.color;
+          if (next.type === 'POLYLINE' && next.fillColor) next.fillColor = patch.color;
+        }
+        if (patch.clearLinetype) delete next.linetype;
+        else if (patch.linetype !== undefined) next.linetype = patch.linetype;
+        if (patch.clearLineweight) delete next.lineweight;
+        else if (patch.lineweight !== undefined) next.lineweight = patch.lineweight;
+        if (next.type === 'POLYLINE') {
+          if (patch.clearFill) {
+            delete next.fillColor;
+            delete next.fillOpacity;
+            if (next.stroke === false) next.stroke = true;
+          } else if (patch.fillColor !== undefined) {
+            next.fillColor = patch.fillColor;
+            if (patch.fillOpacity !== undefined) next.fillOpacity = patch.fillOpacity;
+            else if (next.fillOpacity === undefined) next.fillOpacity = 0.55;
+          }
+        }
+        return next;
+      })
+    );
+  };
+
+  const applyColorToSelected = (hexOrBylayer: string) => {
+    if (selectedIds.length === 0) {
+      setActiveColor(hexOrBylayer);
+      pushLog(`COLOR: Active drawing color set to ${hexOrBylayer.toUpperCase()}.`);
+      return;
+    }
+    if (hexOrBylayer === 'bylayer') {
+      applyPropsToIds(selectedIds, { clearColor: true });
+      pushLog(`COLOR: Reset ${selectedIds.length} object(s) to ByLayer.`);
+    } else {
+      applyPropsToIds(selectedIds, { color: hexOrBylayer });
+      pushLog(`COLOR: Changed ${selectedIds.length} object(s) to ${hexOrBylayer.toUpperCase()}.`);
+    }
+    haptic(8);
+  };
+
   const deleteSelected = () => {
     if (selectedIds.length === 0) {
       setTool('erase');
@@ -851,6 +1004,7 @@ export function AutoCadStudioScreen({
     const count = selectedIds.length;
     commitEntities(entities.filter((x) => !delSet.has(x.id)));
     setSelectedIds([]);
+    setShowColorPopover(false);
     pushLog(`ERASE: ${count} object(s) deleted.`);
   };
 
@@ -1488,13 +1642,19 @@ export function AutoCadStudioScreen({
         drawPair(pts[2], cw, '#facc15', 'S2', 'D2?');
       }
       ctx.restore();
-    } else if (st.draftStart && st.tool === 'rect') {
-      ctx.strokeRect(
-        Math.min(tx(st.draftStart.x), tx(cw.x)),
-        Math.min(ty(st.draftStart.y), ty(cw.y)),
-        Math.abs(tx(cw.x) - tx(st.draftStart.x)),
-        Math.abs(ty(cw.y) - ty(st.draftStart.y))
-      );
+    } else if (st.draftStart && (st.tool === 'rect' || st.tool === 'solid')) {
+      const rx = Math.min(tx(st.draftStart.x), tx(cw.x));
+      const ry = Math.min(ty(st.draftStart.y), ty(cw.y));
+      const rw = Math.abs(tx(cw.x) - tx(st.draftStart.x));
+      const rh = Math.abs(ty(cw.y) - ty(st.draftStart.y));
+      if (st.tool === 'solid') {
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = st.activeColor !== 'bylayer' ? st.activeColor : (st.layerColors[st.activeLayer] || '#e2b859');
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.restore();
+      }
+      ctx.strokeRect(rx, ry, rw, rh);
     } else if (st.draftStart && (st.tool === 'circle' || st.tool === 'arc' || st.tool === 'polygon' || st.tool === 'ellipse')) {
       const r = Math.hypot(cw.x - st.draftStart.x, cw.y - st.draftStart.y);
       ctx.beginPath();
@@ -2254,16 +2414,44 @@ export function AutoCadStudioScreen({
       } else pushLog('LENGTHEN: Click near the end of a LINE.');
       return;
     }
+    if (tool === 'layoff') {
+      const hit = findHit(rawWorld.x, rawWorld.y);
+      if (hit) {
+        setHiddenLayers((prev) => new Set([...prev, hit.layer]));
+        haptic(8);
+        pushLog(`LAYOFF: Layer "${hit.layer}" turned off.`);
+      } else pushLog('LAYOFF: Click an object to turn off its layer.');
+      return;
+    }
     if (tool === 'matchprop') {
       const hit = findHit(rawWorld.x, rawWorld.y);
       if (!hit) return;
       if (!matchSrcEnt) {
-        setMatchSrcEnt({ layer: hit.layer, color: hit.color });
-        pushLog(`MATCHPROP: Source layer=${hit.layer}. Now click target object(s).`);
+        setMatchSrcEnt({
+          layer: hit.layer,
+          color: hit.color,
+          fillColor: hit.type === 'POLYLINE' ? hit.fillColor : undefined,
+          linetype: hit.linetype,
+          lineweight: hit.lineweight,
+        });
+        pushLog(`MATCHPROP: Source layer=${hit.layer}${hit.color ? ` color=${hit.color}` : ''}. Click target object(s).`);
       } else {
         haptic(8);
-        commitEntities(entities.map((x) => (x.id === hit.id ? { ...x, layer: matchSrcEnt.layer, color: matchSrcEnt.color } : x)));
-        pushLog(`MATCHPROP: Applied layer ${matchSrcEnt.layer}.`);
+        commitEntities(
+          entities.map((x) => {
+            if (x.id !== hit.id) return x;
+            const next: DxfEntity = { ...x, layer: matchSrcEnt.layer };
+            if (matchSrcEnt.color !== undefined) next.color = matchSrcEnt.color;
+            else delete next.color;
+            if (matchSrcEnt.fillColor !== undefined && next.type === 'POLYLINE' && next.fillColor !== undefined) next.fillColor = matchSrcEnt.fillColor;
+            if (matchSrcEnt.linetype !== undefined) next.linetype = matchSrcEnt.linetype;
+            else delete next.linetype;
+            if (matchSrcEnt.lineweight !== undefined) next.lineweight = matchSrcEnt.lineweight;
+            else delete next.lineweight;
+            return next;
+          })
+        );
+        pushLog(`MATCHPROP: Applied properties from "${matchSrcEnt.layer}".`);
       }
       return;
     }
@@ -2426,7 +2614,7 @@ export function AutoCadStudioScreen({
       return;
     }
     if (tool === 'point') {
-      commitEntities([...entities, { id: nextCadId('pt'), type: 'POINT', layer: activeLayer, x: wp.x, y: wp.y }]);
+      commitEntities([...entities, withActiveColor({ id: nextCadId('pt'), type: 'POINT', layer: activeLayer, x: wp.x, y: wp.y })]);
       pushLog(`POINT (${wp.x.toFixed(2)}, ${wp.y.toFixed(2)})`);
       return;
     }
@@ -2434,15 +2622,17 @@ export function AutoCadStudioScreen({
       const h = Math.max(0.2, parseFloat(textHeight) || 0.55);
       const rawT = textDraft.trim() || 'TEXT';
       const lines = tool === 'mtext' ? rawT.split('|') : [rawT];
-      const ents: DxfEntity[] = lines.map((ln, idx) => ({
-        id: nextCadId('tx'),
-        type: 'TEXT',
-        layer: activeLayer,
-        x: wp.x,
-        y: wp.y - idx * (h * 1.45),
-        h,
-        text: ln.trim(),
-      }));
+      const ents: DxfEntity[] = lines.map((ln, idx) =>
+        withActiveColor({
+          id: nextCadId('tx'),
+          type: 'TEXT',
+          layer: activeLayer,
+          x: wp.x,
+          y: wp.y - idx * (h * 1.45),
+          h,
+          text: ln.trim(),
+        })
+      );
       commitEntities([...entities, ...ents]);
       pushLog(`${tool.toUpperCase()} "${rawT}"`);
       return;
@@ -2534,38 +2724,56 @@ export function AutoCadStudioScreen({
       setDraftStart(null);
     } else if (tool === 'line') {
       // Real AutoCAD continuous LINE chaining!
-      commitEntities([...entities, { id: nextCadId('ln'), type: 'LINE', layer: activeLayer, x1: draftStart.x, y1: draftStart.y, x2: wp.x, y2: wp.y }]);
+      commitEntities([...entities, withActiveColor({ id: nextCadId('ln'), type: 'LINE', layer: activeLayer, x1: draftStart.x, y1: draftStart.y, x2: wp.x, y2: wp.y })]);
       setDraftStart(wp);
       pushLog(`LINE segment L=${Math.hypot(wp.x - draftStart.x, wp.y - draftStart.y).toFixed(2)}m (Esc/Enter to finish)`);
     } else if (tool === 'rect') {
       commitEntities([
         ...entities,
-        {
+        withActiveColor({
           id: nextCadId('rc'),
           type: 'POLYLINE',
           layer: activeLayer,
           closed: true,
           points: [draftStart, { x: wp.x, y: draftStart.y }, wp, { x: draftStart.x, y: wp.y }],
+        }),
+      ]);
+      setDraftStart(null);
+    } else if (tool === 'solid') {
+      const fillHex = activeColor !== 'bylayer' ? activeColor : (layerColors[activeLayer] || '#e2b859');
+      commitEntities([
+        ...entities,
+        {
+          id: nextCadId('so'),
+          type: 'POLYLINE',
+          layer: activeLayer,
+          color: fillHex,
+          fillColor: fillHex,
+          fillOpacity: 0.72,
+          stroke: true,
+          closed: true,
+          points: [draftStart, { x: wp.x, y: draftStart.y }, wp, { x: draftStart.x, y: wp.y }],
         },
       ]);
+      pushLog(`SOLID created (${fillHex}).`);
       setDraftStart(null);
     } else if (tool === 'circle') {
       const r = Math.hypot(wp.x - draftStart.x, wp.y - draftStart.y);
-      if (r > 0.05) commitEntities([...entities, { id: nextCadId('ci'), type: 'CIRCLE', layer: activeLayer, cx: draftStart.x, cy: draftStart.y, r }]);
+      if (r > 0.05) commitEntities([...entities, withActiveColor({ id: nextCadId('ci'), type: 'CIRCLE', layer: activeLayer, cx: draftStart.x, cy: draftStart.y, r })]);
       setDraftStart(null);
     } else if (tool === 'arc') {
       const r = Math.hypot(wp.x - draftStart.x, wp.y - draftStart.y);
       const endAng = ((Math.atan2(wp.y - draftStart.y, wp.x - draftStart.x) * 180) / Math.PI + 360) % 360;
-      if (r > 0.05) commitEntities([...entities, { id: nextCadId('ar'), type: 'ARC', layer: activeLayer, cx: draftStart.x, cy: draftStart.y, r, startAngle: 0, endAngle: Math.max(15, endAng) }]);
+      if (r > 0.05) commitEntities([...entities, withActiveColor({ id: nextCadId('ar'), type: 'ARC', layer: activeLayer, cx: draftStart.x, cy: draftStart.y, r, startAngle: 0, endAngle: Math.max(15, endAng) })]);
       setDraftStart(null);
     } else if (tool === 'ellipse') {
       const rx = Math.max(0.2, Math.abs(wp.x - draftStart.x));
       const ry = Math.max(0.2, Math.abs(wp.y - draftStart.y));
-      commitEntities([...entities, { id: nextCadId('el'), type: 'POLYLINE', layer: activeLayer, closed: true, points: makeEllipsePoints(draftStart.x, draftStart.y, rx, ry) }]);
+      commitEntities([...entities, withActiveColor({ id: nextCadId('el'), type: 'POLYLINE', layer: activeLayer, closed: true, points: makeEllipsePoints(draftStart.x, draftStart.y, rx, ry) })]);
       setDraftStart(null);
     } else if (tool === 'polygon') {
       const r = Math.max(0.2, Math.hypot(wp.x - draftStart.x, wp.y - draftStart.y));
-      commitEntities([...entities, { id: nextCadId('pg'), type: 'POLYLINE', layer: activeLayer, closed: true, points: makePolygonPoints(draftStart.x, draftStart.y, r, parseInt(polySides, 10) || 6) }]);
+      commitEntities([...entities, withActiveColor({ id: nextCadId('pg'), type: 'POLYLINE', layer: activeLayer, closed: true, points: makePolygonPoints(draftStart.x, draftStart.y, r, parseInt(polySides, 10) || 6) })]);
       setDraftStart(null);
     }
   };
@@ -2943,8 +3151,87 @@ export function AutoCadStudioScreen({
     else if (cmd === 'NEW') { commitEntities([]); setSelectedIds([]); setFileName('Drawing1.dxf'); }
     else if (cmd === 'SAVE') { saveDxfToPhone(); }
     else if (cmd === 'PNG') { savePngToPhone(); }
-    else if (cmd === 'HELP') {
-      pushLog('Commands: L, PL, XL, RAY, SPL, REC, C, A, EL, POL, DO, REVCLOUD, PO, PTYPE/DDPTYPE, PDMODE, PDSIZE, DIV, ME, T, MT, LE, DLI, DAL, DCO, DRA, DDI, DAN, TB, ID, LI, I, H, TR, EX, F, CHA, BR, J, LEN, MA, AR, ARP, X, AL, M, CO, O, S, RO, SC, MI, PE, OV, PU, QS, SS, ISO, UNISO, E, ALL, DI, AA, XYZ, Z, RE, U, REDO, POLAR, LA, LAYOUT, MODEL, OPEN, SAVE, EXPORT, PLOT, PDF, SVG, PNG');
+    else if (cmd === 'COLOR' || cmd === 'COL') {
+      const arg = (parts[1] || '').trim();
+      const upper = arg.toUpperCase();
+      if (!arg) {
+        if (selectedIds.length > 0) setShowColorPopover(true);
+        else setShowProps(true);
+        pushLog('COLOR: Pick a color from the palette or type COL #ff0000 | COL red | COL bylayer');
+      } else if (upper === 'BYLAYER' || upper === 'BL') {
+        applyColorToSelected('bylayer');
+      } else if (NAMED_CAD_COLORS[upper]) {
+        applyColorToSelected(NAMED_CAD_COLORS[upper]);
+      } else if (/^#[0-9a-fA-F]{6}$/.test(arg)) {
+        applyColorToSelected(arg);
+      } else {
+        pushLog('COLOR: Use a color name (red, yellow, green, cyan, blue, white, gold), #RRGGBB, or bylayer.');
+      }
+    } else if (cmd === 'PROPERTIES' || cmd === 'PR' || cmd === 'MO' || cmd === 'CH' || cmd === 'CHPROP') {
+      setShowProps((v) => !v);
+      pushLog('PROPERTIES panel toggled.');
+    } else if (cmd === 'SETBYLAYER' || cmd === 'SBL') {
+      const targetIds = selectedIds.length > 0 ? selectedIds : entities.map((e) => e.id);
+      applyPropsToIds(targetIds, { clearColor: true, clearLinetype: true, clearLineweight: true });
+      pushLog(`SETBYLAYER: Reset ${targetIds.length} object(s) to ByLayer.`);
+    } else if (cmd === 'SOLID' || cmd === 'SO') {
+      setTool('solid');
+      pushLog('SOLID: Pick corner 1, then corner 2 for filled solid region.');
+    } else if (cmd === 'LAYOFF' || cmd === 'LO') {
+      setTool('layoff');
+      pushLog('LAYOFF: Click an object to hide its layer.');
+    } else if (cmd === 'COPYBASE' || cmd === 'CB') {
+      if (selectedIds.length > 0) {
+        const selSet = new Set(selectedIds);
+        const copied = entities.filter((e) => selSet.has(e.id));
+        setClipboardEnts(copied);
+        onToast(`تم نسخ ${copied.length} عنصر للحافظة`, 'success');
+        pushLog(`COPYBASE: Copied ${copied.length} object(s). Type PASTE to insert.`);
+      } else pushLog('COPYBASE: Select object(s) first.');
+    } else if (cmd === 'PASTECLIP' || cmd === 'PASTE') {
+      if (clipboardEnts.length > 0) {
+        const pasted = clipboardEnts.map((e) => cloneEntityWithId(e, 1, 1, 'pa'));
+        commitEntities([...entities, ...pasted]);
+        setSelectedIds(pasted.map((e) => e.id));
+        pushLog(`PASTECLIP: Pasted ${pasted.length} object(s).`);
+      } else pushLog('PASTECLIP: Clipboard empty. Select objects and run COPYBASE first.');
+    } else if (cmd === 'FIND' || cmd === 'FI') {
+      const q = (parts.slice(1).join(' ') || findQuery).trim().toLowerCase();
+      if (!q) { pushLog('FIND: Type FIND <word> to search text objects.'); }
+      else {
+        const matched = entities.filter((e) => e.type === 'TEXT' && e.text.toLowerCase().includes(q)).map((e) => e.id);
+        setSelectedIds(matched);
+        if (matched.length > 0) setShowProps(true);
+        pushLog(`FIND "${q}": Found ${matched.length} text object(s).`);
+      }
+    } else if (cmd === 'TEXTEDIT' || cmd === 'DDEDIT' || cmd === 'ED') {
+      if (selectedEntity && selectedEntity.type === 'TEXT') {
+        setShowProps(true);
+        pushLog('TEXTEDIT: Edit the text inside the Properties panel.');
+      } else pushLog('TEXTEDIT: Select a TEXT/MTEXT object first.');
+    } else if (cmd === 'REVERSE' || cmd === 'REV') {
+      const selSet = new Set(selectedIds);
+      let count = 0;
+      const next = entities.map((e) => {
+        if (!selSet.has(e.id)) return e;
+        if (e.type === 'POLYLINE') { count++; return { ...e, points: [...e.points].reverse() }; }
+        if (e.type === 'LINE') { count++; return { ...e, x1: e.x2, y1: e.y2, x2: e.x1, y2: e.y1 }; }
+        return e;
+      });
+      if (count > 0) { commitEntities(next); pushLog(`REVERSE: Reversed ${count} object(s).`); }
+      else pushLog('REVERSE: Select a LINE or POLYLINE first.');
+    } else if (cmd === 'FLATTEN' || cmd === 'FLAT') {
+      let zCount = 0;
+      const next = entities.map((e) => {
+        if (e.type === 'POINT' && e.z) { zCount++; return { ...e, z: 0 }; }
+        return e;
+      });
+      if (zCount > 0) commitEntities(next);
+      pushLog(`FLATTEN: Zeroed Z on ${zCount} point(s).`);
+    } else if (cmd === 'OOPS') {
+      undo();
+    } else if (cmd === 'HELP') {
+      pushLog('Commands: L, PL, XL, RAY, SPL, REC, SO (SOLID), C, A, EL, POL, DO, REVCLOUD, PO, PTYPE, DIV, ME, T, MT, LE, DLI, DAL, DCO, DRA, DDI, DAN, TB, ID, LI, I, H, TR, EX, F, CHA, BR, J, LEN, MA, COL (COLOR), PR (PROPERTIES), SBL (SETBYLAYER), CB (COPYBASE), PASTE, FIND, ED, REV, FLAT, OOPS, LO (LAYOFF), AR, ARP, X, AL, M, CO, O, S, RO, SC, MI, PE, OV, PU, QS, SS, ISO, UNISO, E, ALL, DI, AA, XYZ, Z, RE, U, REDO, LA, LAYOUT, MODEL, OPEN, SAVE, EXPORT, PLOT, PDF, SVG, PNG');
     } else {
       pushLog(`Unknown command "${cmd}". Type HELP or pick from list.`);
     }
@@ -3436,6 +3723,8 @@ export function AutoCadStudioScreen({
               {ribbonBtn('text', 'Text', <Type className="w-4 h-4" />)}
               {ribbonBtn('dim', 'Aligned بُعد', <Ruler className="w-4 h-4 text-[#38bdf8]" />)}
               <div className="w-px h-10 bg-white/10 mx-1 shrink-0" />
+              {ribbonBtn('solid', 'Solid تلوين', <Square className="w-4 h-4 fill-current text-[#e2b859]" />)}
+              <div className="w-px h-10 bg-white/10 mx-1 shrink-0" />
               <div className="flex flex-col gap-0.5 shrink-0 px-1" dir="ltr">
                 <span className="text-[9px] font-mono text-[#9aa4b4]">Active Layer</span>
                 <select
@@ -3446,11 +3735,50 @@ export function AutoCadStudioScreen({
                   {layers.map((l) => <option key={l} value={l}>{l}</option>)}
                 </select>
               </div>
+              <div className="flex flex-col gap-0.5 shrink-0 px-1" dir="ltr">
+                <span className="text-[9px] font-mono text-[#9aa4b4]">Color لون</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => applyColorToSelected('bylayer')}
+                    className={`h-7 px-1.5 rounded border text-[9px] font-mono cursor-pointer ${activeColor === 'bylayer' ? 'border-[#e2b859] bg-[#e2b859]/20 text-[#fae8b2]' : 'border-white/15 bg-[#141821] text-[#9aa4b4]'}`}
+                    title="لون الطبقة تلقائياً"
+                  >
+                    ByLayer
+                  </button>
+                  <input
+                    type="color"
+                    value={activeColor !== 'bylayer' ? activeColor : (layerColors[activeLayer] || '#e2b859')}
+                    onChange={(e) => applyColorToSelected(e.target.value)}
+                    title={selectedIds.length > 0 ? 'تغيير لون المحدد' : 'اختيار لون الرسم الجديد'}
+                    className="w-7 h-7 p-0 rounded border border-white/25 bg-transparent cursor-pointer"
+                  />
+                </div>
+              </div>
             </>
           )}
 
           {ribbonTab === 'modify' && (
             <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedIds.length > 0) setShowColorPopover((v) => !v);
+                  else setShowProps(true);
+                }}
+                className="flex flex-col items-center justify-center min-w-[54px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer bg-[#1f2430] border border-[#e2b859]/40 text-[#fae8b2] hover:bg-[#2a3140]"
+              >
+                <Palette className="w-4 h-4 text-[#e2b859]" />
+                <span className="mt-1">لون Color</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => executeCommand('SETBYLAYER')}
+                className="flex flex-col items-center justify-center min-w-[54px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer bg-[#1f2430] border border-transparent text-[#dce2ec] hover:bg-[#2a3140]"
+              >
+                <Layers className="w-4 h-4 text-[#38bdf8]" />
+                <span className="mt-1">ByLayer</span>
+              </button>
               {ribbonBtn('trim', 'Trim قص', <Scissors className="w-4 h-4 text-[#f87171]" />)}
               {ribbonBtn('extend', 'Extend مد', <CornerUpRight className="w-4 h-4 text-[#4ade80]" />)}
               {ribbonBtn('fillet', 'Fillet', <Compass className="w-4 h-4 text-[#facc15]" />)}
@@ -3471,6 +3799,11 @@ export function AutoCadStudioScreen({
               {ribbonBtn('mirror', 'Mirror', <FlipHorizontal2 className="w-4 h-4" />)}
               {ribbonBtn('arrayrect', 'Array مستطيل', <Grid3x3 className="w-4 h-4 text-[#e2b859]" />)}
               {ribbonBtn('arraypolar', 'Array دائري', <CircleDot className="w-4 h-4 text-[#e2b859]" />)}
+              {ribbonBtn('solid', 'Solid تلوين', <Square className="w-4 h-4 fill-current text-[#e2b859]" />)}
+              {ribbonBtn('layoff', 'LayOff', <EyeOff className="w-4 h-4 text-[#94a3b8]" />)}
+              <button type="button" onClick={() => executeCommand('COPYBASE')} className="flex flex-col items-center justify-center min-w-[50px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer bg-[#1f2430] hover:bg-[#2a3140] text-[#dce2ec]"><ClipboardCopy className="w-4 h-4 text-[#38bdf8]" /><span className="mt-1">نسخ CB</span></button>
+              <button type="button" onClick={() => executeCommand('PASTECLIP')} className="flex flex-col items-center justify-center min-w-[50px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer bg-[#1f2430] hover:bg-[#2a3140] text-[#dce2ec]"><ClipboardPaste className="w-4 h-4 text-[#4ade80]" /><span className="mt-1">لصق</span></button>
+              <button type="button" onClick={() => executeCommand('REVERSE')} className="flex flex-col items-center justify-center min-w-[50px] h-[52px] px-2 rounded-lg text-[10px] font-display font-semibold whitespace-nowrap shrink-0 cursor-pointer bg-[#1f2430] hover:bg-[#2a3140] text-[#dce2ec]"><RotateCcw className="w-4 h-4 text-[#c084fc]" /><span className="mt-1">عكس</span></button>
               {ribbonBtn('erase', 'حذف Erase', <Eraser className="w-4 h-4 text-red-400" />)}
               <div className="w-px h-10 bg-white/10 mx-1 shrink-0" />
               <div className="flex items-center gap-1 text-[10px] shrink-0 px-1" dir="ltr">
@@ -3506,6 +3839,10 @@ export function AutoCadStudioScreen({
               {ribbonBtn('list', 'List خصائص', <List className="w-4 h-4 text-[#c084fc]" />)}
               <input value={textDraft} onChange={(e) => setTextDraft(e.target.value)} placeholder="النص (| لسطر جديد)" className="h-9 px-3 rounded bg-[#141821] border border-white/15 text-xs text-white w-36 shrink-0" />
               <input value={textHeight} onChange={(e) => setTextHeight(e.target.value)} dir="ltr" placeholder="H" className="h-9 px-2 rounded bg-[#141821] border border-white/15 text-xs font-mono text-white w-14 shrink-0" />
+              <div className="flex items-center gap-1 shrink-0">
+                <input value={findQuery} onChange={(e) => setFindQuery(e.target.value)} placeholder="بحث بنص..." className="h-9 px-2.5 rounded bg-[#141821] border border-white/15 text-xs text-white w-28" />
+                <button type="button" onClick={() => executeCommand(`FIND ${findQuery}`)} className="h-9 px-2.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-display font-bold flex items-center gap-1 cursor-pointer"><Search className="w-3.5 h-3.5" />Find</button>
+              </div>
             </>
           )}
 
@@ -3607,17 +3944,12 @@ export function AutoCadStudioScreen({
               </div>
               {layers.map((l) => (
                 <div key={l} className={`h-9 px-2.5 rounded border flex items-center gap-1.5 text-xs shrink-0 ${activeLayer === l ? 'border-[#e2b859] bg-[#e2b859]/20 text-[#fae8b2]' : 'border-white/15 bg-[#141821]'}`}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const cur = layerColors[l] || '#ffffff';
-                      const idx = LAYER_PALETTE.indexOf(cur);
-                      const next = LAYER_PALETTE[(idx + 1) % LAYER_PALETTE.length];
-                      setLayerColors((c) => ({ ...c, [l]: next }));
-                    }}
+                  <input
+                    type="color"
+                    value={layerColors[l] || '#ffffff'}
+                    onChange={(e) => setLayerColors((c) => ({ ...c, [l]: e.target.value }))}
                     title="تغيير لون الطبقة"
-                    className="w-3.5 h-3.5 rounded-sm border border-white/30 cursor-pointer shrink-0"
-                    style={{ backgroundColor: layerColors[l] || '#fff' }}
+                    className="w-5 h-5 p-0 rounded-sm border border-white/30 bg-transparent cursor-pointer shrink-0"
                   />
                   <button type="button" onClick={() => setHiddenLayers((p) => { const n = new Set(p); if (n.has(l)) n.delete(l); else n.add(l); return n; })} className="cursor-pointer">
                     {hiddenLayers.has(l) ? <EyeOff className="w-3.5 h-3.5 text-gray-500" /> : <Eye className="w-3.5 h-3.5 text-white/80" />}
@@ -4166,36 +4498,102 @@ export function AutoCadStudioScreen({
             </div>
           )}
 
-          {/* Selected object(s) quick floating Delete / Undo bar */}
+          {/* Selected object(s) quick floating Color / Delete / Undo bar */}
           {selectedIds.length > 0 && tool !== 'align' && !(tool === 'line' && draftStart) && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#141821]/95 border border-[#e2b859]/60 rounded-xl px-3 py-1.5 shadow-xl z-10 whitespace-nowrap">
-              <span className="text-[11px] font-display font-bold text-[#38bdf8]">
-                محدد: {selectedIds.length}
-              </span>
-              <button
-                type="button"
-                onClick={deleteSelected}
-                className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-display font-bold flex items-center gap-1 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>حذف</span>
-              </button>
-              <button
-                type="button"
-                onClick={undo}
-                disabled={undoStack.length === 0}
-                className="px-2.5 py-1 rounded-lg border border-white/20 text-[#fae8b2] text-xs font-display flex items-center gap-1 disabled:opacity-35 cursor-pointer"
-              >
-                <Undo2 className="w-3.5 h-3.5" />
-                <span>تراجع</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedIds([])}
-                className="px-2 py-1 rounded-lg border border-white/15 text-[#9aa4b4] text-xs cursor-pointer"
-              >
-                إلغاء
-              </button>
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-10">
+              <div className="flex items-center gap-1.5 bg-[#141821]/95 border border-[#e2b859]/60 rounded-xl px-2.5 py-1.5 shadow-xl whitespace-nowrap">
+                <span className="text-[11px] font-display font-bold text-[#38bdf8]">
+                  محدد: {selectedIds.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowColorPopover((v) => !v)}
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-display font-bold flex items-center gap-1.5 cursor-pointer ${showColorPopover ? 'bg-[#e2b859] border-[#fae8b2] text-[#140f05]' : 'bg-[#212734] border-[#e2b859]/45 text-[#fae8b2] hover:bg-[#2a3140]'}`}
+                  title="تغيير لون المحدد"
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>لون</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowProps(true)}
+                  className="px-2 py-1 rounded-lg border border-white/20 text-[#dce2ec] hover:bg-white/10 text-xs font-display cursor-pointer"
+                  title="خصائص العنصر"
+                >
+                  خصائص
+                </button>
+                <button
+                  type="button"
+                  onClick={deleteSelected}
+                  className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-display font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>حذف</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={undo}
+                  disabled={undoStack.length === 0}
+                  className="px-2 py-1 rounded-lg border border-white/20 text-[#fae8b2] text-xs font-display flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedIds([]); setShowColorPopover(false); }}
+                  className="px-2 py-1 rounded-lg border border-white/15 text-[#9aa4b4] text-xs cursor-pointer"
+                >
+                  إلغاء
+                </button>
+              </div>
+              {showColorPopover && (
+                <div className="bg-[#141821]/98 border border-[#e2b859]/60 rounded-xl p-2.5 shadow-2xl w-[260px] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-display font-bold text-[#fae8b2]">تغيير اللون ({selectedIds.length})</span>
+                    <button
+                      type="button"
+                      onClick={() => applyColorToSelected('bylayer')}
+                      className="px-2 py-0.5 rounded bg-[#212734] border border-white/15 text-[10px] font-mono text-[#38bdf8] cursor-pointer"
+                    >
+                      ByLayer
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-8 gap-1">
+                    {CAD_COLOR_SWATCHES.map((sw) => (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        onClick={() => applyColorToSelected(sw.hex)}
+                        title={sw.label}
+                        className="w-6 h-6 rounded border border-white/25 hover:scale-110 transition-transform cursor-pointer"
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                    <label className="flex items-center gap-1.5 text-[11px] text-[#dce2ec] cursor-pointer">
+                      <span>لون مخصص:</span>
+                      <input
+                        type="color"
+                        value={selectedEntity?.color || (selectedEntity ? layerColors[selectedEntity.layer] : undefined) || '#e2b859'}
+                        onChange={(e) => applyColorToSelected(e.target.value)}
+                        className="w-7 h-6 p-0 rounded border border-white/25 bg-transparent cursor-pointer"
+                      />
+                    </label>
+                    <select
+                      value={selectedEntity?.linetype || 'ByLayer'}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        applyPropsToIds(selectedIds, v === 'ByLayer' ? { clearLinetype: true } : { linetype: v });
+                      }}
+                      className="h-6 px-1.5 rounded bg-[#10141c] border border-white/15 font-mono text-[10px] text-white"
+                      dir="ltr"
+                    >
+                      {CAD_LINETYPES.map((lt) => <option key={lt} value={lt}>{lt}</option>)}
+                    </select>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -4333,14 +4731,31 @@ export function AutoCadStudioScreen({
                   <div className="flex justify-between"><span className="text-[#9aa4b4]">مجموع الأطوال</span><span className="font-mono text-[#fae8b2]">{selectedEntities.reduce((s, e) => s + computeEntityLength(e), 0).toFixed(2)} m</span></div>
                   <div className="flex justify-between"><span className="text-[#9aa4b4]">مجموع المساحات</span><span className="font-mono text-[#4ade80]">{selectedEntities.reduce((s, e) => s + computeEntityArea(e), 0).toFixed(2)} m²</span></div>
                 </div>
+                <div className="p-2 rounded-lg bg-[#10141c] border border-[#e2b859]/35 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-[#fae8b2]">اللون (للكل)</span>
+                    <button type="button" onClick={() => applyPropsToIds(selectedIds, { clearColor: true })} className="px-2 py-0.5 rounded bg-[#212734] border border-white/15 text-[10px] font-mono text-[#38bdf8] cursor-pointer">ByLayer</button>
+                  </div>
+                  <div className="grid grid-cols-8 gap-1">
+                    {CAD_COLOR_SWATCHES.map((sw) => (
+                      <button key={sw.hex} type="button" onClick={() => applyPropsToIds(selectedIds, { color: sw.hex })} title={sw.label} className="w-5 h-5 rounded border border-white/25 hover:scale-110 transition-transform cursor-pointer" style={{ backgroundColor: sw.hex }} />
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input type="color" defaultValue="#e2b859" onChange={(e) => applyPropsToIds(selectedIds, { color: e.target.value })} className="w-8 h-7 p-0 rounded border border-white/25 bg-transparent cursor-pointer shrink-0" title="لون مخصص" />
+                    <select onChange={(e) => { const v = e.target.value; if (!v) return; applyPropsToIds(selectedIds, v === 'ByLayer' ? { clearLinetype: true } : { linetype: v }); }} defaultValue="" className="flex-1 h-7 px-1.5 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white" dir="ltr">
+                      <option value="">نوع الخط</option>
+                      {CAD_LINETYPES.map((lt) => <option key={lt} value={lt}>{lt}</option>)}
+                    </select>
+                  </div>
+                </div>
                 <label className="block">
                   <span className="text-[#9aa4b4] block mb-1">نقل الكل لطبقة:</span>
                   <select
                     onChange={(e) => {
                       const lay = e.target.value;
                       if (!lay) return;
-                      const selSet = new Set(selectedIds);
-                      commitEntities(entities.map((x) => (selSet.has(x.id) ? { ...x, layer: lay } : x)));
+                      applyPropsToIds(selectedIds, { layer: lay });
                     }}
                     defaultValue=""
                     className="w-full h-8 px-2 rounded bg-[#10141c] border border-white/15 font-mono text-white"
@@ -4378,6 +4793,83 @@ export function AutoCadStudioScreen({
                     {layers.map((l) => <option key={l} value={l}>{l}</option>)}
                   </select>
                 </label>
+                <div className="p-2 rounded-lg bg-[#10141c] border border-[#e2b859]/35 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-[#fae8b2]">اللون (Color)</span>
+                    <button
+                      type="button"
+                      onClick={() => applyPropsToIds([selectedEntity.id], { clearColor: true })}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-mono cursor-pointer ${!selectedEntity.color ? 'border-[#e2b859] bg-[#e2b859]/20 text-[#fae8b2]' : 'border-white/15 bg-[#212734] text-[#38bdf8]'}`}
+                    >
+                      ByLayer
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-8 gap-1">
+                    {CAD_COLOR_SWATCHES.map((sw) => (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        onClick={() => applyPropsToIds([selectedEntity.id], { color: sw.hex })}
+                        title={sw.label}
+                        className={`w-5 h-5 rounded border hover:scale-110 transition-transform cursor-pointer ${selectedEntity.color?.toLowerCase() === sw.hex ? 'border-white ring-1 ring-[#e2b859]' : 'border-white/25'}`}
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-[11px] text-[#dce2ec] cursor-pointer">
+                      <span>مخصص:</span>
+                      <input
+                        type="color"
+                        value={selectedEntity.color || layerColors[selectedEntity.layer] || '#ffffff'}
+                        onChange={(e) => applyPropsToIds([selectedEntity.id], { color: e.target.value })}
+                        className="w-7 h-6 p-0 rounded border border-white/25 bg-transparent cursor-pointer"
+                      />
+                    </label>
+                    <span className="font-mono text-[10px] text-[#9aa4b4]" dir="ltr">{selectedEntity.color ? selectedEntity.color.toUpperCase() : 'ByLayer'}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-white/10" dir="ltr">
+                    <label className="block">
+                      <span className="text-[10px] text-[#9aa4b4]">Linetype</span>
+                      <select
+                        value={selectedEntity.linetype || 'ByLayer'}
+                        onChange={(e) => applyPropsToIds([selectedEntity.id], e.target.value === 'ByLayer' ? { clearLinetype: true } : { linetype: e.target.value })}
+                        className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white"
+                      >
+                        {CAD_LINETYPES.map((lt) => <option key={lt} value={lt}>{lt}</option>)}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="text-[10px] text-[#9aa4b4]">Lineweight</span>
+                      <select
+                        value={selectedEntity.lineweight ?? -1}
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value, 10);
+                          applyPropsToIds([selectedEntity.id], v < 0 ? { clearLineweight: true } : { lineweight: v });
+                        }}
+                        className="w-full h-7 px-1 rounded bg-[#181d27] border border-white/15 font-mono text-[10px] text-white"
+                      >
+                        {CAD_LINEWEIGHTS.map((lw) => <option key={lw.val} value={lw.val}>{lw.label}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  {selectedEntity.type === 'POLYLINE' && selectedEntity.closed && (
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                      <span className="text-[10px] text-[#9aa4b4]">تلوين داخلي (Fill)</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={selectedEntity.fillColor || selectedEntity.color || layerColors[selectedEntity.layer] || '#e2b859'}
+                          onChange={(e) => applyPropsToIds([selectedEntity.id], { fillColor: e.target.value, fillOpacity: selectedEntity.fillOpacity ?? 0.55 })}
+                          className="w-7 h-6 p-0 rounded border border-white/25 bg-transparent cursor-pointer"
+                        />
+                        {selectedEntity.fillColor && (
+                          <button type="button" onClick={() => applyPropsToIds([selectedEntity.id], { clearFill: true })} className="px-1.5 py-0.5 rounded bg-red-900/40 text-red-200 text-[10px] cursor-pointer">إلغاء</button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
                 {selectedEntity.type === 'LINE' && (() => {
                   const len = Math.hypot(selectedEntity.x2 - selectedEntity.x1, selectedEntity.y2 - selectedEntity.y1);
                   const ang = ((Math.atan2(selectedEntity.y2 - selectedEntity.y1, selectedEntity.x2 - selectedEntity.x1) * 180) / Math.PI + 360) % 360;
