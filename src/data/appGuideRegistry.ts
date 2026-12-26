@@ -7,7 +7,7 @@ import { SABER_SURVEY_LISPS, YQARCH_LISPS } from './proSuitesLisps';
 // Because APP_TOOLS_GUIDE is strictly typed as Record<DocumentedScreenId, ToolGuideEntry>,
 // TypeScript guarantees at compile time that ANY new screen added to ScreenId is documented here automatically.
 
-export const APP_GUIDE_VERSION = '2026.12.25-v11';
+export const APP_GUIDE_VERSION = '2026.12.25-v12';
 const SEEN_VERSION_STORAGE_KEY = 'alaa_ai_guide_seen_version';
 
 export type DocumentedScreenId = Exclude<ScreenId, 'splash' | 'lock' | 'home' | 'guide'>;
@@ -131,25 +131,28 @@ export const APP_TOOLS_GUIDE: Record<DocumentedScreenId, ToolGuideEntry> = {
   autocad: {
     id: 'autocad',
     title: 'AutoCAD Studio',
-    subtitle: 'افتح وعدّل وارسم مخططات DXF / DWG مع حذف وتراجع سريع',
+    subtitle: 'افتح أي لوحة DXF / DWG مهما كان حجمها وإحداثياتها بنفس شكلها الحقيقي',
     category: 'أوتوكاد ومدني',
     status: 'مُحدّث',
     lastUpdated: '2026-12-25',
-    updateNote: 'أضفنا زراير واضحة للحذف (Erase) والتراجع (Undo) والإعادة (Redo) في الشريط العلوي وشريط Home والشريط العائم.',
+    updateNote: 'طوّرنا محرك فتح اللوحات عشان يفتح أي ملف DXF أو DWG مهما كان حجمه أو موقعه أو إصداره ويعرضه بواقعية كاملة بدون أي تغيير أو قص.',
     description:
-      'أوتوكاد مصغّر جوه تليفونك أو جهازك: تفتح بيه اللوحات، ترسم خطوط وأشكال وأبعاد، تمسح أي عنصر غلط، وتتراجع بضغطة واحدة.',
+      'أوتوكاد جوه تليفونك أو جهازك: بيفتح أي لوحة DXF أو DWG صغيرة أو ضخمة (حتى بإحداثيات UTM الكبيرة) ويعرضلك البلوكات، التهشير، الأبعاد، المنحنيات، الخطوط المتقطعة، الألوان الأصلية، والنص العربي بالظبط زي الأوتوكاد من غير ما يغير حاجة.',
     features: [
-      'يفتح ملفات DXF و DWG ويعرض الطبقات',
-      'زراير سريعة للحذف والتراجع والإعادة واضحة جداً للمس بالصباع',
-      'تقدر تتراجع عن آخر نقطة وأنت لسه بترسم',
-      'يستقبل النقط على طول من محول الإحداثيات أو SDR',
+      'يفتح أي لوحة بأي حجم أو إحداثيات (ملم صغيرة أو كيلومترات UTM كبيرة) من غير قص أو ترحيل',
+      'يعرض البلوكات والبلوكات المتداخلة، المصفوفات (MINSERT)، الأبعاد، التهشير بالفتحات، والأقواس والمنحنيات (Ellipse / Spline / Bulge)',
+      'يقرأ الألوان الحقيقية (True Color + ACI)، أنواع وسُمك الخطوط، والطبقات المطفية أو المجمدة',
+      'يدعم النص العربي تلقائياً (UTF-8 / UTF-16 / Windows-1256) والكتابة المائلة والمتعددة السطور (MTEXT)',
+      'يفصل مساحة الرسم (Model) عن لوحات الطباعة (Layout) مع زرار تبديل سريع',
+      'زراير واضحة للحذف والتراجع والإعادة، وربط مباشر مع محول الإحداثيات و SDR',
     ],
     howToUse: [
-      'افتح AutoCAD واضغط «فتح ملف» لو معاك لوحة، أو ابدأ ترسم من أدوات Home.',
-      'عاوز تمسح حاجة؟ اضغط عليها ثم دوس «حذف».',
-      'غلطت في خطوة؟ دوس «تراجع (Undo)» هترجعلك فوراً.',
+      'افتح AutoCAD واضغط «فتح ملف» واختار أي لوحة DXF أو DWG.',
+      'اللوحة هتظهر فوراً بمكانها وألوانها وطبقاتها الحقيقية — قرّب وابعد براحتك.',
+      'لو اللوحة فيها صفحات طباعة (Layout) تقدر تبدّل بين Model و الكل من الشريط اللي تحت.',
+      'عاوز تعدّل؟ اضغط على العنصر ودوس «حذف»، ولو غلطت دوس «تراجع (Undo)».',
     ],
-    keywords: ['autocad', 'cad', 'dxf', 'dwg', 'اوتوكاد', 'حذف', 'undo', 'تراجع', 'رسم'],
+    keywords: ['autocad', 'cad', 'dxf', 'dwg', 'اوتوكاد', 'بلوكات', 'تهشير', 'hatch', 'أبعاد', 'عربي', 'utm', 'model', 'layout', 'حذف', 'undo', 'تراجع'],
   },
   boq: {
     id: 'boq',
@@ -433,6 +436,20 @@ export const APP_GUIDE_LIST: ToolGuideEntry[] = Object.values(APP_TOOLS_GUIDE);
 
 // Chronological changelog — newest first.
 export const APP_CHANGELOG: ChangelogItem[] = [
+  {
+    id: 'upd-2026-12-25-faithful-cad-engine',
+    version: '2026.12.25-v12',
+    date: '2026-12-25',
+    title: 'محرك فتح لوحات أوتوكاد واقعي بالكامل لأي حجم وإصدار',
+    summary: 'تطوير شامل لقارئ وعارض DXF/DWG عشان يفتح أي لوحة مهما كان حجمها أو إحداثياتها أو ترميزها ويعرض كل تفصيلة زي الأوتوكاد بدون أي تغيير.',
+    badge: 'تحسين',
+    screenId: 'autocad',
+    highlights: [
+      'دعم البلوكات المتداخلة، MINSERT، الأبعاد الحقيقية، التهشير بالفتحات، والأقواس والمنحنيات الدقيقة (Bulge / Ellipse / Spline)',
+      'قراءة الألوان الأصلية (True Color + ACI)، أنواع وسُمك الخطوط، والطبقات المطفية والمجمدة والنص العربي (Windows-1256 / UTF-8 / UTF-16)',
+      'عرض سريع بدون تهنيج للوحات الضخمة وإحداثيات UTM الكبيرة أو التفاصيل الصغيرة بالمليمتر، مع فصل Model عن Layout',
+    ],
+  },
   {
     id: 'upd-2026-12-25-full-device-lessons',
     version: '2026.12.25-v11',

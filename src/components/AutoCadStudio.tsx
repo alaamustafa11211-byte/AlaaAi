@@ -73,8 +73,15 @@ import {
   exportEntitiesToDxf,
   nextCadId,
   parseAsciiDxf,
+  parseDxfBuffer,
+  ParsedDxf,
   SAMPLE_FLOORPLAN_DXF,
 } from '../utils/dxfParser';
+import {
+  adaptInkForBackground,
+  lineweightToPx,
+  resolveLineDash,
+} from '../utils/aciColors';
 import {
   applyPolarTracking,
   computeEntityArea,
@@ -547,6 +554,8 @@ export function AutoCadStudioScreen({
   const [polarEnabled, setPolarEnabled] = useState(true);
   const [showLineweight, setShowLineweight] = useState(true);
   const [workspaceMode, setWorkspaceMode] = useState<'model' | 'layout'>('model');
+  const [spaceFilter, setSpaceFilter] = useState<'model' | 'all'>('model');
+  const [paperEntityCount, setPaperEntityCount] = useState(0);
 
   const [offsetDist, setOffsetDist] = useState('1.0');
   const [filletRadius, setFilletRadius] = useState('0.5');
@@ -604,7 +613,9 @@ export function AutoCadStudioScreen({
   const lastCmdRef = useRef<string>('L');
 
   // Hot-path refs to keep pan, zoom, and pointermove at 60fps without React re-renders
-  const viewRef = useRef({ scale: 34, offsetX: 0, offsetY: 0 });
+  const FREE_MIN_SCALE = 1e-18;
+  const FREE_MAX_SCALE = 1e18;
+  const viewRef = useRef({ scale: 34, offsetX: 0, offsetY: 0, originX: 0, originY: 0 });
   const cursorWorldRef = useRef({ x: 0, y: 0 });
   const osnapRef = useRef<OsnapHit | null>(null);
   const polarGuideRef = useRef<{ base: { x: number; y: number }; angleDeg: number } | null>(null);
@@ -612,7 +623,7 @@ export function AutoCadStudioScreen({
   const canvasSizeRef = useRef({ w: 900, h: 520, dpr: 1 });
   const rafRef = useRef<number | null>(null);
   const panState = useRef<{ x: number; y: number; ox: number; oy: number; pointerId: number; isSelectPan?: boolean; moved?: boolean } | null>(null);
-  const pinchState = useRef<{ dist: number; scale: number; midX: number; midY: number; ox: number; oy: number } | null>(null);
+  const pinchState = useRef<{ dist: number; scale: number; midX: number; midY: number; ox: number; oy: number; wx: number; wy: number } | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragEntityRef = useRef<{ id: string; orig: DxfEntity; startWorld: { x: number; y: number }; moved: boolean; gripKind?: 'line1' | 'line2' | 'lineMid' | 'poly' | 'circleR'; polyIdx?: number } | null>(null);
@@ -660,6 +671,7 @@ export function AutoCadStudioScreen({
     alignScale,
     underlay,
     pointStyle,
+    spaceFilter,
   });
   stateRef.current = {
     entities,
@@ -689,16 +701,41 @@ export function AutoCadStudioScreen({
     alignScale,
     underlay,
     pointStyle,
+    spaceFilter,
   };
 
   const updateCoordsDom = (wp: { x: number; y: number }) => {
+    const sc = Math.max(FREE_MIN_SCALE, viewRef.current.scale);
     if (coordsSpanRef.current) {
-      coordsSpanRef.current.textContent = `${wp.x.toFixed(2)}, ${wp.y.toFixed(2)}, 0.00`;
+      const dec = sc > 1e6 ? 8 : sc > 1e4 ? 6 : sc > 1e3 ? 5 : sc > 150 ? 4 : sc < 1 ? 1 : 2;
+      coordsSpanRef.current.textContent = `${wp.x.toFixed(dec)}, ${wp.y.toFixed(dec)}, 0.00`;
     }
     if (scaleSpanRef.current) {
-      const approxRatio = Math.max(1, Math.round(3780 / Math.max(1, viewRef.current.scale)));
-      scaleSpanRef.current.textContent = `1:${approxRatio}`;
+      const ratio = 3780 / sc;
+      const fmt = (n: number) =>
+        n >= 1e9 ? `${(n / 1e9).toFixed(1)}B`
+        : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M`
+        : n >= 1e4 ? `${(n / 1e3).toFixed(0)}K`
+        : Math.round(n).toString();
+      scaleSpanRef.current.textContent = ratio >= 1 ? `1:${fmt(ratio)}` : `${fmt(1 / ratio)}:1`;
     }
+  };
+
+  const zoomViewAround = (mx: number, my: number, targetScale: number) => {
+    const v = viewRef.current;
+    const nextScale = Number.isFinite(targetScale)
+      ? Math.max(FREE_MIN_SCALE, Math.min(FREE_MAX_SCALE, targetScale))
+      : v.scale;
+    const wx = v.originX + (mx - v.offsetX) / v.scale;
+    const wy = v.originY + (v.offsetY - my) / v.scale;
+    viewRef.current = {
+      scale: nextScale,
+      offsetX: 0,
+      offsetY: 0,
+      originX: wx - mx / nextScale,
+      originY: wy + my / nextScale,
+    };
+    scheduleDraw();
   };
 
   const selectedEntity = useMemo(
@@ -852,20 +889,28 @@ export function AutoCadStudioScreen({
 
   const fitView = (
     target = stateRef.current.entities,
-    targetUnderlay: UnderlaySheet | null = stateRef.current.underlay
+    targetUnderlay: UnderlaySheet | null = stateRef.current.underlay,
+    includePaper = stateRef.current.spaceFilter === 'all',
+    hidden = stateRef.current.hiddenLayers
   ) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     const w = rect?.width || canvasSizeRef.current.w || 900;
     const h = rect?.height || canvasSizeRef.current.h || 520;
     const b = targetUnderlay
-      ? computeFullBounds(target, stateRef.current.hiddenLayers, targetUnderlay)
-      : computeBounds(target);
-    const spanX = Math.max(1, b.maxX - b.minX);
-    const spanY = Math.max(1, b.maxY - b.minY);
-    const scale = Math.max(0.5, Math.min(400, Math.min((w - 100) / spanX, (h - 100) / spanY)));
+      ? computeFullBounds(target, hidden, targetUnderlay, includePaper)
+      : computeBounds(target, { includePaperSpace: includePaper, hiddenLayers: hidden });
+    const spanX = Math.max(1e-9, b.maxX - b.minX);
+    const spanY = Math.max(1e-9, b.maxY - b.minY);
+    const padX = Math.min(100, w * 0.14);
+    const padY = Math.min(100, h * 0.14);
+    const fitScale = Math.min(Math.max(40, w - padX) / spanX, Math.max(40, h - padY) / spanY);
+    const safeScale = Number.isFinite(fitScale) && fitScale > 0
+      ? Math.max(FREE_MIN_SCALE, Math.min(FREE_MAX_SCALE, fitScale))
+      : 34;
     const midX = (b.minX + b.maxX) / 2;
     const midY = (b.minY + b.maxY) / 2;
-    viewRef.current = { scale, offsetX: -midX * scale, offsetY: midY * scale };
+    // Store drawing center as originX/originY to preserve sub-mm float accuracy on UTM/ETM coordinates
+    viewRef.current = { scale: safeScale, offsetX: 0, offsetY: 0, originX: midX, originY: midY };
     scheduleDraw();
   };
 
@@ -888,29 +933,50 @@ export function AutoCadStudioScreen({
     return () => window.clearTimeout(t);
   }, []);
 
-  const loadDxfContent = (content: string, name: string) => {
-    const p = parseAsciiDxf(content);
+  const applyParsedDxf = (p: ParsedDxf, name: string) => {
     setPdfUrl(null);
     setDwgInfo(null);
     setUnderlay(null);
     pdfBytesRef.current = null;
-    setSelectedId(null);
+    setSelectedIds([]);
     setFileName(name);
     setEntities(p.entities);
     setUndoStack([]);
     setRedoStack([]);
     setLayers(p.layers);
     setActiveLayer(p.layers[0] || '0');
-    setHiddenLayers(new Set());
-    setLayerColors((prev) => {
-      const next = { ...prev };
+    const hiddenSet = new Set(p.hiddenLayers || []);
+    setHiddenLayers(hiddenSet);
+    const nextFilter: 'model' | 'all' = p.modelCount === 0 && p.paperCount > 0 ? 'all' : 'model';
+    setSpaceFilter(nextFilter);
+    setPaperEntityCount(p.paperCount || 0);
+    setLayerColors(() => {
+      const next: Record<string, string> = {};
       p.layers.forEach((l, i) => {
-        if (!next[l]) next[l] = LAYER_PALETTE[i % LAYER_PALETTE.length];
+        next[l] = p.layerColors?.[l] || DEFAULT_LAYER_COLORS[l] || LAYER_PALETTE[i % LAYER_PALETTE.length];
       });
       return next;
     });
-    pushLog(`Opened: ${name} (${p.entities.length} entities, ${p.layers.length} layers)`);
-    window.setTimeout(() => fitView(p.entities, null), 50);
+    if (p.pdmode !== undefined && PTYPE_OPTIONS.some((o) => o.pdmode === p.pdmode)) {
+      setPointStyle((prev) => ({
+        pdmode: p.pdmode!,
+        pdsize:
+          p.pdsize !== undefined && p.pdsize !== 0
+            ? Math.max(0.05, Math.min(50, Math.abs(p.pdsize)))
+            : prev.pdsize,
+        relative: p.pdsize !== undefined && p.pdsize !== 0 ? p.pdsize < 0 : prev.relative,
+      }));
+    }
+    const blkInfo = p.expandedInserts > 0 ? `, ${p.expandedInserts} blocks` : '';
+    const spaceInfo = p.paperCount > 0 ? `, ${p.paperCount} layout` : '';
+    pushLog(`Opened: ${name} (${p.entities.length} entities, ${p.layers.length} layers${blkInfo}${spaceInfo})`);
+    p.warnings.forEach((w) => pushLog(`Note: ${w}`));
+    window.setTimeout(() => fitView(p.entities, null, nextFilter === 'all', hiddenSet), 50);
+  };
+
+  const loadDxfContent = (content: string, name: string) => {
+    const p = parseAsciiDxf(content);
+    applyParsedDxf(p, name);
   };
 
   const screenToWorld = (sx: number, sy: number, rect: DOMRect) => {
@@ -918,11 +984,11 @@ export function AutoCadStudioScreen({
     const v = viewRef.current;
     const cx = rect.width / 2 + v.offsetX;
     const cy = rect.height / 2 + v.offsetY;
-    const rx = (sx - cx) / v.scale;
-    const ry = (cy - sy) / v.scale;
+    const rx = v.originX + (sx - cx) / v.scale;
+    const ry = v.originY + (cy - sy) / v.scale;
 
     polarGuideRef.current = null;
-    const snap = !st.osnapEnabled || st.tool === 'pan' || st.tool === 'winselect'
+    const snap = !st.osnapEnabled || st.tool === 'pan' || st.tool === 'winselect' || st.entities.length > 25000
       ? null
       : findNearestOsnap(rx, ry, st.entities, st.hiddenLayers, 14 / v.scale);
     osnapRef.current = snap;
@@ -963,8 +1029,18 @@ export function AutoCadStudioScreen({
     const v = viewRef.current;
     const cx = w / 2 + v.offsetX;
     const cy = h / 2 + v.offsetY;
-    const tx = (x: number) => cx + x * v.scale;
-    const ty = (y: number) => cy - y * v.scale;
+    const tx = (x: number) => cx + (x - v.originX) * v.scale;
+    const ty = (y: number) => cy - (y - v.originY) * v.scale;
+    const vMinX = v.originX - cx / v.scale;
+    const vMaxX = v.originX + (w - cx) / v.scale;
+    const vMinY = v.originY + (cy - h) / v.scale;
+    const vMaxY = v.originY + cy / v.scale;
+    const padW = (vMaxX - vMinX) * 0.05;
+    const padH = (vMaxY - vMinY) * 0.05;
+    const cullMinX = vMinX - padW;
+    const cullMaxX = vMaxX + padW;
+    const cullMinY = vMinY - padH;
+    const cullMaxY = vMaxY + padH;
 
     const isLayout = st.workspaceMode === 'layout';
 
@@ -991,39 +1067,49 @@ export function AutoCadStudioScreen({
     }
 
     if (st.showGrid && !isLayout) {
-      let gridWorld = 1;
-      if (v.scale < 8) gridWorld = 10;
-      else if (v.scale < 20) gridWorld = 5;
-      else if (v.scale > 80) gridWorld = 0.5;
-      const sx0 = Math.floor((-cx) / v.scale / gridWorld) * gridWorld;
-      const sx1 = Math.ceil((w - cx) / v.scale / gridWorld) * gridWorld;
-      const sy0 = Math.floor((cy - h) / v.scale / gridWorld) * gridWorld;
-      const sy1 = Math.ceil(cy / v.scale / gridWorld) * gridWorld;
+      // Adaptive power-of-10 grid spacing (1, 2, 5 × 10^n) — works smoothly across unlimited free zoom!
+      const rawStep = 64 / Math.max(1e-30, v.scale);
+      const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+      const norm = rawStep / mag;
+      const gridWorld = norm <= 1.5 ? mag : norm <= 3.5 ? 2 * mag : norm <= 7.5 ? 5 * mag : 10 * mag;
+      const majorStep = gridWorld * 5;
+      if (Number.isFinite(gridWorld) && gridWorld > 0 && Number.isFinite(vMinX) && Number.isFinite(vMaxX)) {
+      const sx0 = Math.floor(vMinX / gridWorld) * gridWorld;
+      const sx1 = Math.ceil(vMaxX / gridWorld) * gridWorld;
+      const sy0 = Math.floor(vMinY / gridWorld) * gridWorld;
+      const sy1 = Math.ceil(vMaxY / gridWorld) * gridWorld;
 
+      const xCount = Math.min(80, Math.max(0, Math.ceil((sx1 - sx0) / gridWorld) + 1));
+      const yCount = Math.min(80, Math.max(0, Math.ceil((sy1 - sy0) / gridWorld) + 1));
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.strokeStyle = 'rgba(255,255,255,0.032)';
-      for (let x = sx0; x <= sx1; x += gridWorld) {
-        const isMajor = Math.abs(Math.round(x / (gridWorld * 5)) * gridWorld * 5 - x) < 1e-4;
+      for (let i = 0; i < xCount; i++) {
+        const x = sx0 + i * gridWorld;
+        const isMajor = Math.abs(Math.round(x / majorStep) * majorStep - x) < gridWorld * 0.01;
         if (!isMajor) { const px = tx(x); ctx.moveTo(px, 0); ctx.lineTo(px, h); }
       }
-      for (let y = sy0; y <= sy1; y += gridWorld) {
-        const isMajor = Math.abs(Math.round(y / (gridWorld * 5)) * gridWorld * 5 - y) < 1e-4;
+      for (let j = 0; j < yCount; j++) {
+        const y = sy0 + j * gridWorld;
+        const isMajor = Math.abs(Math.round(y / majorStep) * majorStep - y) < gridWorld * 0.01;
         if (!isMajor) { const py = ty(y); ctx.moveTo(0, py); ctx.lineTo(w, py); }
       }
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.strokeStyle = 'rgba(255,255,255,0.09)';
-      for (let x = sx0; x <= sx1; x += gridWorld) {
-        const isMajor = Math.abs(Math.round(x / (gridWorld * 5)) * gridWorld * 5 - x) < 1e-4;
+      ctx.strokeStyle = 'rgba(255,255,255,0.085)';
+      for (let i = 0; i < xCount; i++) {
+        const x = sx0 + i * gridWorld;
+        const isMajor = Math.abs(Math.round(x / majorStep) * majorStep - x) < gridWorld * 0.01;
         if (isMajor) { const px = tx(x); ctx.moveTo(px, 0); ctx.lineTo(px, h); }
       }
-      for (let y = sy0; y <= sy1; y += gridWorld) {
-        const isMajor = Math.abs(Math.round(y / (gridWorld * 5)) * gridWorld * 5 - y) < 1e-4;
+      for (let j = 0; j < yCount; j++) {
+        const y = sy0 + j * gridWorld;
+        const isMajor = Math.abs(Math.round(y / majorStep) * majorStep - y) < gridWorld * 0.01;
         if (isMajor) { const py = ty(y); ctx.moveTo(0, py); ctx.lineTo(w, py); }
       }
       ctx.stroke();
+      }
     }
 
     // Imported PDF / Image Underlay Sheet (traceable behind CAD vector entities)
@@ -1044,57 +1130,182 @@ export function AutoCadStudioScreen({
       ctx.setLineDash([]);
     }
 
-    // World origin UCS lines (Model Space only)
+    // World origin UCS lines (drawn only when origin 0,0 is near the viewport)
     if (!isLayout) {
-      ctx.strokeStyle = 'rgba(239,68,68,0.55)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(0, ty(0)); ctx.lineTo(w, ty(0)); ctx.stroke();
-      ctx.strokeStyle = 'rgba(34,197,94,0.55)';
-      ctx.beginPath(); ctx.moveTo(tx(0), 0); ctx.lineTo(tx(0), h); ctx.stroke();
+      const ox = tx(0);
+      const oy = ty(0);
+      if (oy >= -20 && oy <= h + 20) {
+        ctx.strokeStyle = 'rgba(239,68,68,0.55)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(0, oy); ctx.lineTo(w, oy); ctx.stroke();
+      }
+      if (ox >= -20 && ox <= w + 20) {
+        ctx.strokeStyle = 'rgba(34,197,94,0.55)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(ox, 0); ctx.lineTo(ox, h); ctx.stroke();
+      }
     }
 
-    // Entities + Multi-Select + Fillet First + Hover Highlight + Lineweight
+    // Entities: authentic colors, HATCH island fills, linetypes, lineweights, rotated multiline text, + viewport culling
     const selSet = new Set(st.selectedIds);
+    const hidePaper = st.spaceFilter === 'model';
     let selectedEnt: DxfEntity | null = null;
-    for (const e of st.entities) {
+    const drawHeavy = st.entities.length > 15000;
+    const darkBg = !isLayout;
+
+    for (let idx = 0; idx < st.entities.length; idx++) {
+      const e = st.entities[idx];
       if (st.hiddenLayers.has(e.layer)) continue;
+      if (hidePaper && e.isPaperSpace) continue;
+
       const sel = selSet.has(e.id);
-      const isFilletFirst = e.id === st.filletFirstId && st.tool === 'fillet';
-      const hov = !sel && e.id === hoveredIdRef.current && (st.tool === 'select' || st.tool === 'trim' || st.tool === 'extend' || st.tool === 'fillet' || st.tool === 'hatch' || st.tool === 'explode');
       if (e.id === st.selectedId && selSet.size === 1) selectedEnt = e;
 
-      const baseColor = isLayout
-        ? (e.layer.toUpperCase() === 'DIMENSIONS' ? '#0f766e' : e.layer.toUpperCase() === 'HATCH' ? '#64748b' : '#111827')
-        : (e.color || st.layerColors[e.layer] || '#ffffff');
+      // Fast frustum culling so massive 50k–250k drawings stay silky smooth without dropping data
+      if (!sel && !e.isConstruction) {
+        if (e.type === 'LINE') {
+          if (
+            (e.x1 < cullMinX && e.x2 < cullMinX) ||
+            (e.x1 > cullMaxX && e.x2 > cullMaxX) ||
+            (e.y1 < cullMinY && e.y2 < cullMinY) ||
+            (e.y1 > cullMaxY && e.y2 > cullMaxY)
+          ) continue;
+        } else if (e.type === 'CIRCLE' || e.type === 'ARC') {
+          if (
+            e.cx + e.r < cullMinX || e.cx - e.r > cullMaxX ||
+            e.cy + e.r < cullMinY || e.cy - e.r > cullMaxY
+          ) continue;
+        } else if (e.type === 'POINT') {
+          if (e.x < cullMinX || e.x > cullMaxX || e.y < cullMinY || e.y > cullMaxY) continue;
+        }
+      }
+
+      const isFilletFirst = e.id === st.filletFirstId && st.tool === 'fillet';
+      const hov = !drawHeavy && !sel && e.id === hoveredIdRef.current && (st.tool === 'select' || st.tool === 'trim' || st.tool === 'extend' || st.tool === 'fillet' || st.tool === 'hatch' || st.tool === 'explode');
+
+      const rawColor = e.color || st.layerColors[e.layer] || '#ffffff';
+      const baseColor = adaptInkForBackground(rawColor, darkBg);
       const color = isFilletFirst ? '#facc15' : sel ? '#38bdf8' : hov ? (st.tool === 'trim' ? '#f87171' : '#93c5fd') : baseColor;
+
+      const fileLw = st.showLineweight ? lineweightToPx(e.lineweight) : undefined;
+      const lw = fileLw ?? (drawHeavy ? 1.0 : 1.15);
+
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
-      const lw = st.showLineweight
-        ? (e.layer.toUpperCase() === 'WALLS' ? 2.4 : e.layer.toUpperCase() === 'COLUMNS' ? 2.8 : e.layer.toUpperCase() === 'HATCH' ? 0.85 : 1.3)
-        : 1.2;
-      ctx.lineWidth = sel || isFilletFirst ? 2.8 : hov ? 2.5 : lw;
-      ctx.setLineDash(sel ? [6, 3] : []);
+      ctx.lineWidth = sel || isFilletFirst ? 2.6 : hov ? 2.3 : lw;
+      if (sel) ctx.setLineDash([6, 3]);
+      else if (e.linetype && !drawHeavy) ctx.setLineDash(resolveLineDash(e.linetype, 1));
+      else ctx.setLineDash([]);
+
+      const clipSeg = (x1: number, y1: number, x2: number, y2: number): [number, number, number, number] | null => {
+        if (Math.abs(x1) <= 20000 && Math.abs(y1) <= 20000 && Math.abs(x2) <= 20000 && Math.abs(y2) <= 20000) {
+          return [x1, y1, x2, y2];
+        }
+        let t0 = 0;
+        let t1 = 1;
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const p = [-dx, dx, -dy, dy];
+        const q = [x1 + 50, w + 50 - x1, y1 + 50, h + 50 - y1];
+        for (let k = 0; k < 4; k++) {
+          if (Math.abs(p[k]) < 1e-12) {
+            if (q[k] < 0) return null;
+          } else {
+            const t = q[k] / p[k];
+            if (p[k] < 0) { if (t > t1) return null; if (t > t0) t0 = t; }
+            else { if (t < t0) return null; if (t < t1) t1 = t; }
+          }
+        }
+        return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
+      };
 
       if (e.type === 'LINE') {
-        ctx.beginPath(); ctx.moveTo(tx(e.x1), ty(e.y1)); ctx.lineTo(tx(e.x2), ty(e.y2)); ctx.stroke();
+        const seg = clipSeg(tx(e.x1), ty(e.y1), tx(e.x2), ty(e.y2));
+        if (seg) {
+          ctx.beginPath(); ctx.moveTo(seg[0], seg[1]); ctx.lineTo(seg[2], seg[3]); ctx.stroke();
+        }
       } else if (e.type === 'CIRCLE') {
-        ctx.beginPath(); ctx.arc(tx(e.cx), ty(e.cy), Math.max(2, e.r * v.scale), 0, Math.PI * 2); ctx.stroke();
+        const rPx = e.r * v.scale;
+        if (rPx < 0.25 && !sel) { ctx.fillRect(tx(e.cx), ty(e.cy), 1, 1); continue; }
+        const scx = tx(e.cx);
+        const scy = ty(e.cy);
+        if (rPx > 25000) {
+          const dist = Math.hypot(w / 2 - scx, h / 2 - scy);
+          const diag = Math.hypot(w, h);
+          if (Math.abs(dist - rPx) > diag) continue;
+          const ang = Math.atan2(h / 2 - scy, w / 2 - scx);
+          const span = Math.min(Math.PI, (diag / rPx) * 1.5);
+          if (rPx < 5e7) {
+            ctx.beginPath(); ctx.arc(scx, scy, rPx, ang - span, ang + span); ctx.stroke();
+          } else {
+            // Ultra-deep zoom tangent approximation keeps curved edge razor-sharp
+            const px1 = scx + rPx * Math.cos(ang - span);
+            const py1 = scy + rPx * Math.sin(ang - span);
+            const px2 = scx + rPx * Math.cos(ang + span);
+            const py2 = scy + rPx * Math.sin(ang + span);
+            const seg = clipSeg(px1, py1, px2, py2);
+            if (seg) { ctx.beginPath(); ctx.moveTo(seg[0], seg[1]); ctx.lineTo(seg[2], seg[3]); ctx.stroke(); }
+          }
+        } else {
+          ctx.beginPath(); ctx.arc(scx, scy, Math.max(0.3, rPx), 0, Math.PI * 2); ctx.stroke();
+        }
       } else if (e.type === 'ARC') {
+        const rPx = e.r * v.scale;
+        if (rPx < 0.25 && !sel) continue;
+        if (!Number.isFinite(rPx) || rPx > 5e7) continue;
         ctx.beginPath();
-        ctx.arc(tx(e.cx), ty(e.cy), Math.max(2, e.r * v.scale), (-e.endAngle * Math.PI) / 180, (-e.startAngle * Math.PI) / 180);
+        ctx.arc(tx(e.cx), ty(e.cy), Math.max(0.3, rPx), (-e.endAngle * Math.PI) / 180, (-e.startAngle * Math.PI) / 180);
         ctx.stroke();
       } else if (e.type === 'POLYLINE' && e.points.length >= 2) {
         ctx.beginPath();
         ctx.moveTo(tx(e.points[0].x), ty(e.points[0].y));
         for (let i = 1; i < e.points.length; i++) ctx.lineTo(tx(e.points[i].x), ty(e.points[i].y));
         if (e.closed) ctx.closePath();
-        ctx.stroke();
+        if (e.holes && e.holes.length > 0) {
+          for (let hIdx = 0; hIdx < e.holes.length; hIdx++) {
+            const hole = e.holes[hIdx];
+            if (hole.length < 3) continue;
+            ctx.moveTo(tx(hole[0].x), ty(hole[0].y));
+            for (let i = 1; i < hole.length; i++) ctx.lineTo(tx(hole[i].x), ty(hole[i].y));
+            ctx.closePath();
+          }
+        }
+        if (e.fillColor && !sel) {
+          ctx.save();
+          ctx.globalAlpha = e.fillOpacity ?? 0.85;
+          ctx.fillStyle = adaptInkForBackground(e.fillColor, darkBg);
+          ctx.fill(e.holes && e.holes.length > 0 ? 'evenodd' : 'nonzero');
+          ctx.restore();
+        }
+        if (e.stroke !== false || sel) ctx.stroke();
       } else if (e.type === 'POINT') {
+        ctx.setLineDash([]);
         const rPx = computePointRadiusPx(st.pointStyle, h, v.scale);
         drawCadPointOnCanvas(ctx, tx(e.x), ty(e.y), rPx, st.pointStyle.pdmode);
-      } else if (e.type === 'TEXT') {
-        ctx.font = `600 ${Math.max(9, Math.min(28, e.h * v.scale * 0.92))}px "IBM Plex Mono", "Cairo", sans-serif`;
-        ctx.fillText(e.text, tx(e.x), ty(e.y));
+      } else if (e.type === 'TEXT' && e.text) {
+        const fs = e.h * v.scale;
+        if (fs < 1.2 && !sel) continue;
+        const sx = tx(e.x);
+        const sy = ty(e.y);
+        // Quick screen reject for text anchor
+        const maxSpan = fs * Math.max(4, e.text.length);
+        if (!sel && (sx < -maxSpan || sx > w + maxSpan || sy < -maxSpan || sy > h + maxSpan)) continue;
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.translate(sx, sy);
+        if (e.rotation) ctx.rotate((-e.rotation * Math.PI) / 180);
+        const safeFs = Math.min(240, fs);
+        ctx.font = `500 ${safeFs}px "IBM Plex Mono", "Cairo", sans-serif`;
+        ctx.textAlign = e.hAlign === 'center' ? 'center' : e.hAlign === 'right' ? 'right' : 'left';
+        ctx.textBaseline = e.vAlign === 'middle' ? 'middle' : e.vAlign === 'top' ? 'top' : e.vAlign === 'bottom' ? 'bottom' : 'alphabetic';
+        if (e.text.includes('\n')) {
+          const lines = e.text.split('\n');
+          const lh = safeFs * 1.28;
+          for (let li = 0; li < lines.length; li++) ctx.fillText(lines[li], 0, li * lh);
+        } else {
+          ctx.fillText(e.text, 0, 0);
+        }
+        ctx.restore();
       }
     }
     ctx.setLineDash([]);
@@ -1612,7 +1823,7 @@ export function AutoCadStudioScreen({
   // Redraw whenever structural React state changes
   useEffect(() => {
     scheduleDraw();
-  }, [entities, hiddenLayers, layerColors, showGrid, draftStart, polyDraft, tool, pdfUrl, dwgInfo, selectedIds, polySides, mouseMode, showLineweight, workspaceMode, filletFirstId, underlay, pointStyle]);
+  }, [entities, hiddenLayers, layerColors, showGrid, draftStart, polyDraft, tool, pdfUrl, dwgInfo, selectedIds, polySides, mouseMode, showLineweight, workspaceMode, filletFirstId, underlay, pointStyle, spaceFilter]);
 
   const performClickAt = (sx: number, sy: number, pointerType: string, pointerId: number, clientX: number, clientY: number, button = 0, shiftKey = false) => {
     const canvas = canvasRef.current;
@@ -1666,7 +1877,7 @@ export function AutoCadStudioScreen({
       const v = viewRef.current;
       const cx = rect.width / 2 + v.offsetX;
       const cy = rect.height / 2 + v.offsetY;
-      return { x: (sx - cx) / v.scale, y: (cy - sy) / v.scale };
+      return { x: v.originX + (sx - cx) / v.scale, y: v.originY + (cy - sy) / v.scale };
     })();
 
     // Window / Crossing Selection box tool (Blue L->R, Green R->L)
@@ -2377,7 +2588,9 @@ export function AutoCadStudioScreen({
       const midX = (pts[0].x + pts[1].x) / 2 - rect.left - rect.width / 2;
       const midY = (pts[0].y + pts[1].y) / 2 - rect.top - rect.height / 2;
       const v = viewRef.current;
-      pinchState.current = { dist: Math.max(10, d), scale: v.scale, midX, midY, ox: v.offsetX, oy: v.offsetY };
+      const wx = v.originX + (midX - v.offsetX) / v.scale;
+      const wy = v.originY + (v.offsetY - midY) / v.scale;
+      pinchState.current = { dist: Math.max(10, d), scale: v.scale, midX, midY, ox: v.offsetX, oy: v.offsetY, wx, wy };
       return;
     }
 
@@ -2820,14 +3033,20 @@ export function AutoCadStudioScreen({
     onToast('تم الحفظ داخل ملفاتي بالتطبيق.', 'success');
   };
 
-  const applyLayersFromImport = (incomingLayers: string[]) => {
+  const applyLayersFromImport = (
+    incomingLayers: string[],
+    incomingColors?: Record<string, string>,
+    incomingHidden?: string[]
+  ) => {
     const merged = Array.from(new Set([...incomingLayers, '0']));
     setLayers(merged);
     setActiveLayer(merged[0] || '0');
-    setHiddenLayers(new Set());
-    setLayerColors((prev) => {
-      const next = { ...prev };
-      merged.forEach((l, i) => { if (!next[l]) next[l] = LAYER_PALETTE[i % LAYER_PALETTE.length]; });
+    setHiddenLayers(new Set(incomingHidden || []));
+    setLayerColors(() => {
+      const next: Record<string, string> = {};
+      merged.forEach((l, i) => {
+        next[l] = incomingColors?.[l] || DEFAULT_LAYER_COLORS[l] || LAYER_PALETTE[i % LAYER_PALETTE.length];
+      });
       return next;
     });
   };
@@ -2856,10 +3075,14 @@ export function AutoCadStudioScreen({
     setImportBusy(true);
     try {
       if (ext === 'DXF') {
-        const text = await file.text();
-        loadDxfContent(text, file.name);
-        onAddCadFile({ id: String(Date.now()), name: file.name, ext: 'DXF', size: file.size, addedAt: new Date().toISOString(), content: text.slice(0, 200000) });
-        onToast(`تم فتح لوحة ${file.name} للتعديل.`, 'success');
+        const buffer = await file.arrayBuffer();
+        const parsed = parseDxfBuffer(buffer);
+        applyParsedDxf(parsed, file.name);
+        if (file.size <= 220000) {
+          const text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+          onAddCadFile({ id: String(Date.now()), name: file.name, ext: 'DXF', size: file.size, addedAt: new Date().toISOString(), content: text });
+        }
+        onToast(`تم فتح لوحة ${file.name} (${parsed.entities.length.toLocaleString()} عنصر · ${parsed.layers.length} طبقة).`, 'success');
       } else if (ext === 'SVG') {
         const text = await file.text();
         const parsed = parseSvgToEntities(text);
@@ -2950,19 +3173,25 @@ export function AutoCadStudioScreen({
             setUnderlay(null);
             pdfBytesRef.current = null;
             setEntities(parsed.entities);
-            applyLayersFromImport(parsed.layers);
+            applyLayersFromImport(parsed.layers, parsed.layerColors, parsed.hiddenLayers);
             setUndoStack([]);
             setRedoStack([]);
           } else {
             commitEntities([...entities, ...parsed.entities]);
             setLayers((prev) => Array.from(new Set([...prev, ...parsed.layers])));
+            if (parsed.layerColors) {
+              setLayerColors((prev) => ({ ...parsed.layerColors, ...prev }));
+            }
           }
+          const nextFilter: 'model' | 'all' = parsed.modelCount === 0 && parsed.paperCount > 0 ? 'all' : 'model';
+          setSpaceFilter(nextFilter);
+          setPaperEntityCount(parsed.paperCount || 0);
           if (parsed.pdmode !== undefined && PTYPE_OPTIONS.some((o) => o.pdmode === parsed.pdmode)) {
             setPointStyle((prev) => ({
               pdmode: parsed.pdmode!,
               pdsize:
                 parsed.pdsize !== undefined && parsed.pdsize !== 0
-                  ? Math.max(0.1, Math.min(50, Math.abs(parsed.pdsize)))
+                  ? Math.max(0.05, Math.min(50, Math.abs(parsed.pdsize)))
                   : prev.pdsize,
               relative: parsed.pdsize !== undefined && parsed.pdsize !== 0 ? parsed.pdsize < 0 : prev.relative,
             }));
@@ -2970,10 +3199,12 @@ export function AutoCadStudioScreen({
           setSelectedIds([]);
           setFileName(file.name);
           const mergedEntities = openAsOverlay ? [...entities, ...parsed.entities] : parsed.entities;
-          pushLog(`Opened DWG ${parsed.version}: ${file.name} (${parsed.entities.length} objects, ${parsed.layers.length} layers)`);
+          const hiddenSet = new Set(parsed.hiddenLayers || []);
+          const blkNote = parsed.expandedInserts > 0 ? `, ${parsed.expandedInserts} blocks` : '';
+          pushLog(`Opened DWG ${parsed.version}: ${file.name} (${parsed.entities.length} objects, ${parsed.layers.length} layers${blkNote})`);
           parsed.warnings.forEach((w) => pushLog(`DWG note: ${w}`));
-          onToast(`تم فتح لوحة DWG (${parsed.entities.length} عنصر · ${parsed.layers.length} طبقة · ${parsed.version})`, 'success');
-          window.setTimeout(() => fitView(mergedEntities, openAsOverlay ? underlay : null), 80);
+          onToast(`تم فتح لوحة DWG (${parsed.entities.length.toLocaleString()} عنصر · ${parsed.layers.length} طبقة · ${parsed.version})`, 'success');
+          window.setTimeout(() => fitView(mergedEntities, openAsOverlay ? underlay : null, nextFilter === 'all', hiddenSet), 80);
           try {
             const dxfSnap = exportEntitiesToDxf(parsed.entities, parsed.layers);
             if (dxfSnap.length <= 200000) {
@@ -3400,8 +3631,8 @@ export function AutoCadStudioScreen({
           {ribbonTab === 'view' && (
             <>
               <button type="button" onClick={() => fitView()} className="h-[50px] px-3 rounded-lg bg-[#1f2430] hover:bg-[#2a3140] text-[11px] flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><Maximize2 className="w-4 h-4" />Zoom Ext</button>
-              <button type="button" onClick={() => { viewRef.current = { ...viewRef.current, scale: Math.min(400, viewRef.current.scale * 1.25) }; scheduleDraw(); }} className="h-[50px] px-3 rounded-lg bg-[#1f2430] hover:bg-[#2a3140] text-[11px] flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><ZoomIn className="w-4 h-4" />تكبير</button>
-              <button type="button" onClick={() => { viewRef.current = { ...viewRef.current, scale: Math.max(0.5, viewRef.current.scale / 1.25) }; scheduleDraw(); }} className="h-[50px] px-3 rounded-lg bg-[#1f2430] hover:bg-[#2a3140] text-[11px] flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><ZoomOut className="w-4 h-4" />تصغير</button>
+              <button type="button" onClick={() => zoomViewAround(0, 0, viewRef.current.scale * 1.35)} className="h-[50px] px-3 rounded-lg bg-[#1f2430] hover:bg-[#2a3140] text-[11px] flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><ZoomIn className="w-4 h-4" />تكبير</button>
+              <button type="button" onClick={() => zoomViewAround(0, 0, viewRef.current.scale / 1.35)} className="h-[50px] px-3 rounded-lg bg-[#1f2430] hover:bg-[#2a3140] text-[11px] flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><ZoomOut className="w-4 h-4" />تصغير</button>
               <button type="button" onClick={() => loadDxfContent(SAMPLE_FLOORPLAN_DXF, 'Villa-Sample.dxf')} className="h-[50px] px-3 rounded-lg bg-[#1f2430] hover:bg-[#2a3140] text-[11px] flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><FilePlus2 className="w-4 h-4" />نموذج فيلا</button>
               <button type="button" onClick={() => { commitEntities([]); setPdfUrl(null); setDwgInfo(null); }} className="h-[50px] px-3 rounded-lg bg-[#1f2430] hover:bg-red-900/40 text-red-300 text-[11px] flex flex-col items-center justify-center gap-1 cursor-pointer shrink-0"><Trash2 className="w-4 h-4" />مسح الكل</button>
             </>
@@ -3525,12 +3756,16 @@ export function AutoCadStudioScreen({
                   const midY = (pts[0].y + pts[1].y) / 2 - rect.top - rect.height / 2;
                   const pinch = pinchState.current;
                   if (pinch && pinch.dist > 10) {
-                    const nextScale = Math.max(0.5, Math.min(400, pinch.scale * (d / pinch.dist)));
-                    const ratio = nextScale / pinch.scale;
+                    const rawScale = pinch.scale * (d / pinch.dist);
+                    const nextScale = Number.isFinite(rawScale)
+                      ? Math.max(FREE_MIN_SCALE, Math.min(FREE_MAX_SCALE, rawScale))
+                      : viewRef.current.scale;
                     viewRef.current = {
                       scale: nextScale,
-                      offsetX: midX - (pinch.midX - pinch.ox) * ratio,
-                      offsetY: midY - (pinch.midY - pinch.oy) * ratio,
+                      offsetX: 0,
+                      offsetY: 0,
+                      originX: pinch.wx - midX / nextScale,
+                      originY: pinch.wy + midY / nextScale,
                     };
                     scheduleDraw();
                   }
@@ -3557,8 +3792,8 @@ export function AutoCadStudioScreen({
                   const v = viewRef.current;
                   const cx = rect.width / 2 + v.offsetX;
                   const cy = rect.height / 2 + v.offsetY;
-                  const rx = (sx - cx) / v.scale;
-                  const ry = (cy - sy) / v.scale;
+                  const rx = v.originX + (sx - cx) / v.scale;
+                  const ry = v.originY + (cy - sy) / v.scale;
                   let dx = rx - drag.startWorld.x;
                   let dy = ry - drag.startWorld.y;
                   if (Math.hypot(dx * v.scale, dy * v.scale) > 5) drag.moved = true;
@@ -3677,8 +3912,8 @@ export function AutoCadStudioScreen({
                   const v = viewRef.current;
                   const cx = rect.width / 2 + v.offsetX;
                   const cy = rect.height / 2 + v.offsetY;
-                  const rx = (nextSx - cx) / v.scale;
-                  const ry = (cy - nextSy) / v.scale;
+                  const rx = v.originX + (nextSx - cx) / v.scale;
+                  const ry = v.originY + (cy - nextSy) / v.scale;
                   const tol = 14 / v.scale;
                   let hov: string | null = null;
                   let best = tol;
@@ -3715,8 +3950,8 @@ export function AutoCadStudioScreen({
                   const v = viewRef.current;
                   const cx = rect.width / 2 + v.offsetX;
                   const cy = rect.height / 2 + v.offsetY;
-                  const rx = (sx - cx) / v.scale;
-                  const ry = (cy - sy) / v.scale;
+                  const rx = v.originX + (sx - cx) / v.scale;
+                  const ry = v.originY + (cy - sy) / v.scale;
                   const tol = 14 / v.scale;
                   let hov: string | null = null;
                   let best = tol;
@@ -3759,7 +3994,7 @@ export function AutoCadStudioScreen({
                   const v = viewRef.current;
                   const cx = rect.width / 2 + v.offsetX;
                   const cy = rect.height / 2 + v.offsetY;
-                  const endW = { x: (sb.x2 - cx) / v.scale, y: (cy - sb.y2) / v.scale };
+                  const endW = { x: v.originX + (sb.x2 - cx) / v.scale, y: v.originY + (cy - sb.y2) / v.scale };
                   const crossing = sb.x2 < sb.x1;
                   const box = {
                     minX: Math.min(sb.startWorld.x, endW.x),
@@ -3819,16 +4054,8 @@ export function AutoCadStudioScreen({
                 const rect = e.currentTarget.getBoundingClientRect();
                 const mx = e.clientX - rect.left - rect.width / 2;
                 const my = e.clientY - rect.top - rect.height / 2;
-                const v = viewRef.current;
                 const f = Math.exp(-e.deltaY * 0.0014);
-                const nextScale = Math.max(0.5, Math.min(400, v.scale * f));
-                const ratio = nextScale / v.scale;
-                viewRef.current = {
-                  scale: nextScale,
-                  offsetX: mx - (mx - v.offsetX) * ratio,
-                  offsetY: my - (my - v.offsetY) * ratio,
-                };
-                scheduleDraw();
+                zoomViewAround(mx, my, viewRef.current.scale * f);
               }}
               className={`w-full h-full block touch-none overscroll-none select-none ${tool === 'pan' ? 'cursor-grab active:cursor-grabbing' : tool === 'select' ? 'cursor-grab' : 'cursor-crosshair'}`}
             />
@@ -3860,7 +4087,7 @@ export function AutoCadStudioScreen({
               </button>
               <button
                 type="button"
-                onClick={() => { viewRef.current = { ...viewRef.current, scale: Math.min(400, viewRef.current.scale * 1.25) }; scheduleDraw(); }}
+                onClick={() => zoomViewAround(0, 0, viewRef.current.scale * 1.35)}
                 className="w-9 h-9 rounded-lg bg-[#141821]/90 border border-white/15 hover:border-[#e2b859]/60 text-[#fae8b2] flex items-center justify-center cursor-pointer shadow-lg"
                 title="تكبير"
                 aria-label="تكبير"
@@ -3869,7 +4096,7 @@ export function AutoCadStudioScreen({
               </button>
               <button
                 type="button"
-                onClick={() => { viewRef.current = { ...viewRef.current, scale: Math.max(0.5, viewRef.current.scale / 1.25) }; scheduleDraw(); }}
+                onClick={() => zoomViewAround(0, 0, viewRef.current.scale / 1.35)}
                 className="w-9 h-9 rounded-lg bg-[#141821]/90 border border-white/15 hover:border-[#e2b859]/60 text-[#fae8b2] flex items-center justify-center cursor-pointer shadow-lg"
                 title="تصغير"
                 aria-label="تصغير"
@@ -4331,7 +4558,21 @@ export function AutoCadStudioScreen({
           </div>
           <span ref={coordsSpanRef} className="text-[#fae8b2]">0.00, 0.00, 0.00</span>
           <span ref={scaleSpanRef} className="text-[#38bdf8] hidden sm:inline">1:111</span>
-          <span className="text-[#9aa4b4] hidden md:inline">ENT:{entities.length}</span>
+          <span className="text-[#9aa4b4] hidden md:inline">ENT:{entities.length.toLocaleString()}</span>
+          {paperEntityCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = spaceFilter === 'model' ? 'all' : 'model';
+                setSpaceFilter(next);
+                window.setTimeout(() => fitView(entities, underlay, next === 'all'), 20);
+              }}
+              className="px-1.5 py-0.5 rounded bg-[#e2b859]/20 border border-[#e2b859]/45 text-[#fae8b2] cursor-pointer"
+              title="إظهار أو إخفاء عناصر Layout الورقة"
+            >
+              {spaceFilter === 'model' ? `Model (+${paperEntityCount})` : 'Model+Paper'}
+            </button>
+          )}
           {measureText && <span className="text-[#4ade80]">{measureText}</span>}
         </div>
         <div className="flex items-center gap-1 whitespace-nowrap">

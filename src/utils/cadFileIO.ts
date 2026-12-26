@@ -3,6 +3,11 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import { DxfEntity, nextCadId } from './dxfParser';
 import {
+  adaptInkForBackground,
+  lineweightToPx,
+  resolveLineDash,
+} from './aciColors';
+import {
   cadPointToSvg,
   computePointRadiusPx,
   DEFAULT_POINT_STYLE,
@@ -60,7 +65,8 @@ export interface CadBounds {
 export function computeFullBounds(
   entities: DxfEntity[],
   hiddenLayers: Set<string>,
-  underlay: UnderlaySheet | null
+  underlay: UnderlaySheet | null,
+  includePaperSpace = false
 ): CadBounds {
   let minX = Infinity;
   let minY = Infinity;
@@ -79,8 +85,20 @@ export function computeFullBounds(
     push(underlay.x + underlay.worldWidth / 2, underlay.y + underlay.worldHeight / 2);
   }
 
+  let hasModel = false;
+  if (!includePaperSpace) {
+    for (const e of entities) {
+      if (!e.isPaperSpace && !e.isConstruction && !hiddenLayers.has(e.layer)) {
+        hasModel = true;
+        break;
+      }
+    }
+  }
+
   for (const e of entities) {
+    if (e.isConstruction) continue;
     if (hiddenLayers.has(e.layer)) continue;
+    if (hasModel && e.isPaperSpace) continue;
     if (e.type === 'LINE') {
       push(e.x1, e.y1);
       push(e.x2, e.y2);
@@ -97,9 +115,10 @@ export function computeFullBounds(
   if (!Number.isFinite(minX)) {
     return { minX: -10, minY: -7, maxX: 10, maxY: 7 };
   }
-  const w = Math.max(1, maxX - minX);
-  const h = Math.max(1, maxY - minY);
-  const pad = Math.max(w, h) * 0.08;
+  const rawW = maxX - minX;
+  const rawH = maxY - minY;
+  const span = Math.max(rawW, rawH);
+  const pad = span > 0 ? span * 0.06 : Math.max(1, Math.abs(minX) * 0.01);
   return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
 }
 
@@ -563,14 +582,15 @@ export function exportEntitiesToSvg(
   pointStyle: PointStyleConfig = DEFAULT_POINT_STYLE
 ): string {
   const b = computeFullBounds(entities, hiddenLayers, underlay);
-  const wWorld = Math.max(1, b.maxX - b.minX);
-  const hWorld = Math.max(1, b.maxY - b.minY);
-  const scale = 1200 / Math.max(wWorld, hWorld);
-  const svgW = Math.round(wWorld * scale);
-  const svgH = Math.round(hWorld * scale);
+  const wWorld = Math.max(1e-9, b.maxX - b.minX);
+  const hWorld = Math.max(1e-9, b.maxY - b.minY);
+  const scale = 1400 / Math.max(wWorld, hWorld);
+  const svgW = Math.max(200, Math.round(wWorld * scale));
+  const svgH = Math.max(200, Math.round(hWorld * scale));
   const sx = (x: number) => ((x - b.minX) * scale).toFixed(2);
   const sy = (y: number) => ((b.maxY - y) * scale).toFixed(2);
 
+  const hasModel = entities.some((e) => !e.isPaperSpace && !e.isConstruction && !hiddenLayers.has(e.layer));
   const bg = darkBg ? '#10141c' : '#ffffff';
   const parts: string[] = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -590,17 +610,18 @@ export function exportEntitiesToSvg(
 
   for (const e of entities) {
     if (hiddenLayers.has(e.layer)) continue;
+    if (hasModel && e.isPaperSpace) continue;
     const rawColor = e.color || layerColors[e.layer] || '#ffffff';
-    const color =
-      !darkBg && (rawColor.toLowerCase() === '#ffffff' || rawColor.toLowerCase() === '#f5ecd7')
-        ? '#111827'
-        : rawColor;
-    const sw = e.layer.toUpperCase() === 'WALLS' ? '2.2' : '1.3';
+    const color = adaptInkForBackground(rawColor, darkBg);
+    const lwPx = lineweightToPx(e.lineweight);
+    const sw = (lwPx ?? 1.1).toFixed(2);
+    const dash = resolveLineDash(e.linetype, 1);
+    const dashAttr = dash.length > 0 ? ` stroke-dasharray="${dash.join(' ')}"` : '';
 
     if (e.type === 'LINE') {
-      parts.push(`<line x1="${sx(e.x1)}" y1="${sy(e.y1)}" x2="${sx(e.x2)}" y2="${sy(e.y2)}" stroke="${color}" stroke-width="${sw}" stroke-linecap="round"/>`);
+      parts.push(`<line x1="${sx(e.x1)}" y1="${sy(e.y1)}" x2="${sx(e.x2)}" y2="${sy(e.y2)}" stroke="${color}" stroke-width="${sw}" stroke-linecap="round"${dashAttr}/>`);
     } else if (e.type === 'CIRCLE') {
-      parts.push(`<circle cx="${sx(e.cx)}" cy="${sy(e.cy)}" r="${(e.r * scale).toFixed(2)}" fill="none" stroke="${color}" stroke-width="${sw}"/>`);
+      parts.push(`<circle cx="${sx(e.cx)}" cy="${sy(e.cy)}" r="${Math.max(0.2, e.r * scale).toFixed(2)}" fill="none" stroke="${color}" stroke-width="${sw}"${dashAttr}/>`);
     } else if (e.type === 'ARC') {
       const a1 = (e.startAngle * Math.PI) / 180;
       const a2 = (e.endAngle * Math.PI) / 180;
@@ -608,22 +629,45 @@ export function exportEntitiesToSvg(
       const y1 = sy(e.cy + Math.sin(a1) * e.r);
       const x2 = sx(e.cx + Math.cos(a2) * e.r);
       const y2 = sy(e.cy + Math.sin(a2) * e.r);
-      const sweep = ((e.endAngle - e.startAngle + 360) % 360) > 180 ? 1 : 0;
-      const rPx = (e.r * scale).toFixed(2);
-      parts.push(`<path d="M ${x1} ${y1} A ${rPx} ${rPx} 0 ${sweep} 0 ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${sw}"/>`);
+      const sweep = ((e.endAngle - e.startAngle) % 360 + 360) % 360 > 180 ? 1 : 0;
+      const rPx = Math.max(0.2, e.r * scale).toFixed(2);
+      parts.push(`<path d="M ${x1} ${y1} A ${rPx} ${rPx} 0 ${sweep} 0 ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${sw}"${dashAttr}/>`);
     } else if (e.type === 'POLYLINE' && e.points.length >= 2) {
-      const ptsStr = e.points.map((p) => `${sx(p.x)},${sy(p.y)}`).join(' ');
-      const tag = e.closed ? 'polygon' : 'polyline';
-      parts.push(`<${tag} points="${ptsStr}" fill="none" stroke="${color}" stroke-width="${sw}"/>`);
+      const hasFill = Boolean(e.fillColor);
+      const fillHex = hasFill ? adaptInkForBackground(e.fillColor, darkBg) : 'none';
+      const fillOp = hasFill ? ` fill-opacity="${(e.fillOpacity ?? 0.85).toFixed(2)}"` : '';
+      const strokeAttr = e.stroke === false ? 'stroke="none"' : `stroke="${color}" stroke-width="${sw}"${dashAttr}`;
+      if (e.holes && e.holes.length > 0) {
+        const sub = [e.points, ...e.holes].map((loop) =>
+          `M ${loop.map((p) => `${sx(p.x)} ${sy(p.y)}`).join(' L ')} Z`
+        ).join(' ');
+        parts.push(`<path d="${sub}" fill="${fillHex}" fill-rule="evenodd"${fillOp} ${strokeAttr}/>`);
+      } else {
+        const ptsStr = e.points.map((p) => `${sx(p.x)},${sy(p.y)}`).join(' ');
+        const tag = e.closed ? 'polygon' : 'polyline';
+        parts.push(`<${tag} points="${ptsStr}" fill="${fillHex}"${fillOp} ${strokeAttr}/>`);
+      }
     } else if (e.type === 'POINT') {
       const px = parseFloat(sx(e.x));
       const py = parseFloat(sy(e.y));
       const rPx = computePointRadiusPx(pointStyle, svgH, scale);
       const ptSvg = cadPointToSvg(px, py, rPx, pointStyle.pdmode, color);
       if (ptSvg) parts.push(ptSvg);
-    } else if (e.type === 'TEXT') {
-      const fs = Math.max(9, Math.min(34, e.h * scale * 0.92));
-      parts.push(`<text x="${sx(e.x)}" y="${sy(e.y)}" fill="${color}" font-family="Cairo, IBM Plex Mono, sans-serif" font-size="${fs.toFixed(1)}" font-weight="600">${escapeXml(e.text)}</text>`);
+    } else if (e.type === 'TEXT' && e.text) {
+      const fs = Math.max(2, e.h * scale);
+      const tx0 = sx(e.x);
+      const ty0 = sy(e.y);
+      const anchor = e.hAlign === 'center' ? 'middle' : e.hAlign === 'right' ? 'end' : 'start';
+      const base = e.vAlign === 'middle' ? 'central' : e.vAlign === 'top' ? 'hanging' : 'alphabetic';
+      const rotAttr = e.rotation ? ` transform="rotate(${(-e.rotation).toFixed(2)} ${tx0} ${ty0})"` : '';
+      const lines = e.text.split('\n');
+      if (lines.length === 1) {
+        parts.push(`<text x="${tx0}" y="${ty0}" fill="${color}" font-family="Cairo, IBM Plex Mono, sans-serif" font-size="${fs.toFixed(2)}" text-anchor="${anchor}" dominant-baseline="${base}"${rotAttr}>${escapeXml(lines[0])}</text>`);
+      } else {
+        const lh = (fs * 1.25).toFixed(2);
+        const tspans = lines.map((ln, idx) => `<tspan x="${tx0}" dy="${idx === 0 ? '0' : lh}">${escapeXml(ln)}</tspan>`).join('');
+        parts.push(`<text x="${tx0}" y="${ty0}" fill="${color}" font-family="Cairo, IBM Plex Mono, sans-serif" font-size="${fs.toFixed(2)}" text-anchor="${anchor}" dominant-baseline="${base}"${rotAttr}>${tspans}</text>`);
+      }
     }
   }
 
@@ -639,11 +683,11 @@ export async function renderDrawingToCanvas(
   opts: { darkBg?: boolean; maxWidth?: number; title?: string; pointStyle?: PointStyleConfig } = {}
 ): Promise<HTMLCanvasElement> {
   const darkBg = opts.darkBg ?? true;
-  const maxW = opts.maxWidth ?? 2000;
+  const maxW = opts.maxWidth ?? 2200;
   const pointStyle = opts.pointStyle ?? DEFAULT_POINT_STYLE;
   const b = computeFullBounds(entities, hiddenLayers, underlay);
-  const wWorld = Math.max(1, b.maxX - b.minX);
-  const hWorld = Math.max(1, b.maxY - b.minY);
+  const wWorld = Math.max(1e-9, b.maxX - b.minX);
+  const hWorld = Math.max(1e-9, b.maxY - b.minY);
   const scale = maxW / Math.max(wWorld, hWorld);
   const cw = Math.max(600, Math.round(wWorld * scale));
   const ch = Math.max(450, Math.round(hWorld * scale));
@@ -660,6 +704,7 @@ export async function renderDrawingToCanvas(
   const tx = (x: number) => (x - b.minX) * (cw / wWorld);
   const ty = (y: number) => (b.maxY - y) * (ch / hWorld);
   const sPx = cw / wWorld;
+  const hasModel = entities.some((e) => !e.isPaperSpace && !e.isConstruction && !hiddenLayers.has(e.layer));
 
   if (underlay && underlay.visible) {
     try {
@@ -682,14 +727,13 @@ export async function renderDrawingToCanvas(
 
   for (const e of entities) {
     if (hiddenLayers.has(e.layer)) continue;
+    if (hasModel && e.isPaperSpace) continue;
     const rawColor = e.color || layerColors[e.layer] || '#ffffff';
-    const color =
-      !darkBg && (rawColor.toLowerCase() === '#ffffff' || rawColor.toLowerCase() === '#f5ecd7')
-        ? '#111827'
-        : rawColor;
+    const color = adaptInkForBackground(rawColor, darkBg);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = e.layer.toUpperCase() === 'WALLS' ? 2.8 : e.layer.toUpperCase() === 'COLUMNS' ? 3.2 : 1.7;
+    ctx.lineWidth = lineweightToPx(e.lineweight) ?? 1.25;
+    ctx.setLineDash(resolveLineDash(e.linetype, 1.2));
 
     if (e.type === 'LINE') {
       ctx.beginPath();
@@ -698,14 +742,14 @@ export async function renderDrawingToCanvas(
       ctx.stroke();
     } else if (e.type === 'CIRCLE') {
       ctx.beginPath();
-      ctx.arc(tx(e.cx), ty(e.cy), Math.max(2, e.r * sPx), 0, Math.PI * 2);
+      ctx.arc(tx(e.cx), ty(e.cy), Math.max(0.25, e.r * sPx), 0, Math.PI * 2);
       ctx.stroke();
     } else if (e.type === 'ARC') {
       ctx.beginPath();
       ctx.arc(
         tx(e.cx),
         ty(e.cy),
-        Math.max(2, e.r * sPx),
+        Math.max(0.25, e.r * sPx),
         (-e.endAngle * Math.PI) / 180,
         (-e.startAngle * Math.PI) / 180
       );
@@ -715,16 +759,46 @@ export async function renderDrawingToCanvas(
       ctx.moveTo(tx(e.points[0].x), ty(e.points[0].y));
       for (let i = 1; i < e.points.length; i++) ctx.lineTo(tx(e.points[i].x), ty(e.points[i].y));
       if (e.closed) ctx.closePath();
-      ctx.stroke();
+      if (e.holes && e.holes.length > 0) {
+        for (const hole of e.holes) {
+          if (hole.length < 3) continue;
+          ctx.moveTo(tx(hole[0].x), ty(hole[0].y));
+          for (let i = 1; i < hole.length; i++) ctx.lineTo(tx(hole[i].x), ty(hole[i].y));
+          ctx.closePath();
+        }
+      }
+      if (e.fillColor) {
+        ctx.save();
+        ctx.globalAlpha = e.fillOpacity ?? 0.85;
+        ctx.fillStyle = adaptInkForBackground(e.fillColor, darkBg);
+        ctx.fill(e.holes && e.holes.length > 0 ? 'evenodd' : 'nonzero');
+        ctx.restore();
+      }
+      if (e.stroke !== false) ctx.stroke();
     } else if (e.type === 'POINT') {
+      ctx.setLineDash([]);
       const rPx = computePointRadiusPx(pointStyle, ch, sPx);
       drawCadPointOnCanvas(ctx, tx(e.x), ty(e.y), rPx, pointStyle.pdmode);
-    } else if (e.type === 'TEXT') {
-      const fs = Math.max(12, Math.min(48, e.h * sPx * 0.92));
-      ctx.font = `600 ${fs}px "Cairo", "IBM Plex Mono", sans-serif`;
-      ctx.fillText(e.text, tx(e.x), ty(e.y));
+    } else if (e.type === 'TEXT' && e.text) {
+      const fs = e.h * sPx;
+      if (fs >= 1.5) {
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.translate(tx(e.x), ty(e.y));
+        if (e.rotation) ctx.rotate((-e.rotation * Math.PI) / 180);
+        ctx.font = `600 ${Math.min(180, fs)}px "Cairo", "IBM Plex Mono", sans-serif`;
+        ctx.textAlign = e.hAlign === 'center' ? 'center' : e.hAlign === 'right' ? 'right' : 'left';
+        ctx.textBaseline = e.vAlign === 'middle' ? 'middle' : e.vAlign === 'top' ? 'top' : e.vAlign === 'bottom' ? 'bottom' : 'alphabetic';
+        const lines = e.text.split('\n');
+        const lh = fs * 1.25;
+        for (let i = 0; i < lines.length; i++) {
+          ctx.fillText(lines[i], 0, i * lh);
+        }
+        ctx.restore();
+      }
     }
   }
+  ctx.setLineDash([]);
 
   // Subtle CAD border & footer stamp when requested
   if (opts.title) {
