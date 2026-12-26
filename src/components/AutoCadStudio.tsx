@@ -678,6 +678,15 @@ export function AutoCadStudioScreen({
   const [showColorPopover, setShowColorPopover] = useState(false);
   const [clipboardEnts, setClipboardEnts] = useState<DxfEntity[]>([]);
   const [findQuery, setFindQuery] = useState('');
+  const [ctxMenu, setCtxMenu] = useState<{
+    sx: number;
+    sy: number;
+    mode: 'command' | 'edit' | 'default';
+    wx: number;
+    wy: number;
+  } | null>(null);
+  const [ctxSub, setCtxSub] = useState<'recent' | 'order' | null>(null);
+  const [recentCmds, setRecentCmds] = useState<string[]>(['L', 'REC', 'C', 'TR', 'DAL']);
 
   const [draftStart, setDraftStart] = useState<{ x: number; y: number } | null>(null);
   const [polyDraft, setPolyDraft] = useState<Array<{ x: number; y: number }>>([]);
@@ -877,6 +886,8 @@ export function AutoCadStudioScreen({
         polarGuideRef.current = null;
         setTool('select');
         setShowCmdSuggest(false);
+        setCtxMenu(null);
+        setCtxSub(null);
         pushLog('*Cancel*');
       } else if (!inInput && (e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0) {
         e.preventDefault();
@@ -2004,20 +2015,9 @@ export function AutoCadStudioScreen({
       return;
     }
 
-    // Classic AutoCAD Right-Click = Enter / finish active command / repeat
-    if (button === 2) {
-      if (tool === 'line' && draftStart) {
-        setDraftStart(null);
-        polarGuideRef.current = null;
-        pushLog('LINE ended.');
-      } else if (tool === 'polyline' && polyDraft.length >= 2) {
-        commitEntities([...entities, { id: nextCadId('pl'), type: 'POLYLINE', layer: activeLayer, closed: false, points: polyDraft }]);
-        setPolyDraft([]);
-        pushLog('POLYLINE completed.');
-      } else {
-        executeCommand(lastCmdRef.current);
-      }
-      return;
+    if (button !== 2 && ctxMenu) {
+      setCtxMenu(null);
+      setCtxSub(null);
     }
 
     const findHit = (rx: number, ry: number) => {
@@ -2039,6 +2039,38 @@ export function AutoCadStudioScreen({
       const cy = rect.height / 2 + v.offsetY;
       return { x: v.originX + (sx - cx) / v.scale, y: v.originY + (cy - sy) / v.scale };
     })();
+
+    // Classic Desktop AutoCAD Right-Click Context Menu (Command / Edit / Default modes!)
+    if (button === 2) {
+      const isCommandActive =
+        (tool === 'line' && Boolean(draftStart)) ||
+        ((tool === 'polyline' || tool === 'spline' || tool === 'area') && polyDraft.length > 0) ||
+        (tool === 'align' && alignPts.length > 0) ||
+        ((tool === 'rect' || tool === 'solid' || tool === 'circle' || tool === 'arc' || tool === 'ellipse' || tool === 'polygon' || tool === 'revcloud' || tool === 'dim' || tool === 'dimlinear' || tool === 'leader' || tool === 'dist' || tool === 'xline' || tool === 'ray') && Boolean(draftStart)) ||
+        (tool === 'move' && Boolean(moveRef)) ||
+        (tool === 'copy' && Boolean(moveRef));
+
+      let mode: 'command' | 'edit' | 'default' = 'default';
+      if (isCommandActive) {
+        mode = 'command';
+      } else {
+        const hitUnder = findHit(rawWorld.x, rawWorld.y);
+        if (hitUnder && !selectedIds.includes(hitUnder.id)) {
+          setSelectedIds([hitUnder.id]);
+          mode = 'edit';
+        } else if (selectedIds.length > 0 || hitUnder) {
+          mode = 'edit';
+        } else {
+          mode = 'default';
+        }
+      }
+
+      setCtxSub(null);
+      setShowColorPopover(false);
+      setShowCmdSuggest(false);
+      setCtxMenu({ sx, sy, mode, wx: wp.x, wy: wp.y });
+      return;
+    }
 
     // Window / Crossing Selection box tool (Blue L->R, Green R->L)
     if (tool === 'winselect') {
@@ -2910,6 +2942,9 @@ export function AutoCadStudioScreen({
       s ? parseCadCoordinate(s, base, cursorWorldRef.current) : null;
 
     pushLog(`Command: ${raw}`);
+    if (cmd && cmd !== 'HELP' && cmd !== 'U' && cmd !== 'UNDO' && cmd !== 'REDO') {
+      setRecentCmds((prev) => [cmd, ...prev.filter((c) => c !== cmd)].slice(0, 6));
+    }
 
     if (cmd === 'LINE' || cmd === 'L') {
       lastCmdRef.current = 'L';
@@ -4383,6 +4418,7 @@ export function AutoCadStudioScreen({
               }}
               onWheel={(e) => {
                 e.preventDefault();
+                if (ctxMenu) { setCtxMenu(null); setCtxSub(null); }
                 const rect = e.currentTarget.getBoundingClientRect();
                 const mx = e.clientX - rect.left - rect.width / 2;
                 const my = e.clientY - rect.top - rect.height / 2;
@@ -4461,9 +4497,9 @@ export function AutoCadStudioScreen({
                 type="button"
                 onClick={() => triggerVirtualMouseClick(2)}
                 className="h-9 px-2.5 rounded-lg bg-[#212734] border border-white/15 text-[#fae8b2] font-display font-bold text-xs cursor-pointer whitespace-nowrap"
-                title="زر يمين / إنهاء الأمر أو تكراره"
+                title="قائمة كليك يمين الأوتوكاد"
               >
-                يمين/Enter
+                كليك يمين
               </button>
               <button
                 type="button"
@@ -4714,6 +4750,311 @@ export function AutoCadStudioScreen({
               ))}
             </div>
           )}
+
+          {/* Authentic Desktop AutoCAD Right-Click Context Menu */}
+          {ctxMenu && (() => {
+            const cw = canvasSizeRef.current.w || 900;
+            const ch = canvasSizeRef.current.h || 520;
+            const menuW = 228;
+            const estH = ctxMenu.mode === 'edit' ? 370 : ctxMenu.mode === 'command' ? 235 : 340;
+            const left = Math.max(8, Math.min(cw - menuW - 8, ctxMenu.sx));
+            const top = Math.max(8, Math.min(ch - estH - 8, ctxMenu.sy));
+            const closeMenu = () => { setCtxMenu(null); setCtxSub(null); };
+            const runCtx = (fn: () => void) => { closeMenu(); fn(); };
+            const lastDef = CAD_COMMANDS.find((c) => c.alias === lastCmdRef.current || c.cmd === lastCmdRef.current);
+            const repeatLabel = lastDef ? `تكرار ${lastDef.cmd}` : `تكرار ${lastCmdRef.current}`;
+
+            const finishActiveCmd = () => {
+              if (tool === 'line' && draftStart) {
+                setDraftStart(null);
+                polarGuideRef.current = null;
+                pushLog('LINE ended.');
+              } else if (tool === 'polyline' && polyDraft.length >= 2) {
+                commitEntities([...entities, withActiveColor({ id: nextCadId('pl'), type: 'POLYLINE', layer: activeLayer, closed: false, points: polyDraft })]);
+                setPolyDraft([]);
+                pushLog('POLYLINE completed.');
+              } else if (tool === 'spline' && polyDraft.length >= 2) {
+                commitEntities([...entities, withActiveColor({ id: nextCadId('sp'), type: 'POLYLINE', layer: activeLayer, closed: false, points: makeSplinePoints(polyDraft) })]);
+                setPolyDraft([]);
+                pushLog('SPLINE completed.');
+              } else if (tool === 'align' && alignPts.length === 2 && selectedIds.length > 0) {
+                const [s1, d1] = alignPts;
+                const selSet = new Set(selectedIds);
+                commitEntities(entities.map((x) => (selSet.has(x.id) ? translateEntity(x, d1.x - s1.x, d1.y - s1.y) : x)));
+                setAlignPts([]);
+                pushLog('ALIGN (1-point move) completed.');
+              } else {
+                setDraftStart(null);
+                setPolyDraft([]);
+                setMoveRef(null);
+                pushLog('Enter.');
+              }
+            };
+
+            const cancelActiveCmd = () => {
+              setDraftStart(null);
+              setPolyDraft([]);
+              setMoveRef(null);
+              setAlignPts([]);
+              setFilletFirstId(null);
+              setChamferFirstId(null);
+              setJoinFirstId(null);
+              setAngularFirstId(null);
+              setMatchSrcEnt(null);
+              setDimContLast(null);
+              selBoxRef.current = null;
+              polarGuideRef.current = null;
+              setTool('select');
+              pushLog('*Cancel*');
+            };
+
+            const itemCls = 'w-full px-3 py-1.5 flex items-center justify-between gap-2 text-right text-[12px] font-display text-[#e6edf6] hover:bg-[#e2b859]/22 hover:text-[#fae8b2] cursor-pointer transition-colors';
+            const sep = <div className="my-1 border-t border-white/10" />;
+
+            return (
+              <div
+                className="absolute inset-0 z-40"
+                onClick={closeMenu}
+                onContextMenu={(e) => { e.preventDefault(); closeMenu(); }}
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  onContextMenu={(e) => e.preventDefault()}
+                  style={{ left, top, width: menuW }}
+                  className="absolute z-50 rounded-xl bg-[#151a24]/98 border border-[#e2b859]/50 shadow-[0_18px_42px_rgba(0,0,0,0.68)] py-1.5 text-[#dce2ec] max-h-[82%] overflow-y-auto"
+                >
+                  {/* Header bar */}
+                  <div className="px-3 pb-1 mb-1 border-b border-white/10 flex items-center justify-between text-[10px] font-mono text-[#e2b859]" dir="ltr">
+                    <span>{ctxMenu.mode === 'command' ? 'COMMAND MENU' : ctxMenu.mode === 'edit' ? `EDIT (${selectedIds.length})` : 'AUTOCAD MENU'}</span>
+                    <span className="text-[#9aa4b4]">{ctxMenu.wx.toFixed(1)}, {ctxMenu.wy.toFixed(1)}</span>
+                  </div>
+
+                  {ctxMenu.mode === 'command' && (
+                    <>
+                      <button type="button" onClick={() => runCtx(finishActiveCmd)} className={itemCls}>
+                        <span className="font-bold text-[#fae8b2]">Enter · إنهاء الأمر</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">⏎</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(cancelActiveCmd)} className={itemCls}>
+                        <span className="text-red-300">Cancel · إلغاء</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">Esc</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(undo)} className={itemCls}>
+                        <span>Undo · تراجع</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">U</span>
+                      </button>
+                      {sep}
+                      <button type="button" onClick={() => runCtx(() => setTool('pan'))} className={itemCls}>
+                        <span>Pan · تحريك اللوحة</span>
+                        <Hand className="w-3.5 h-3.5 text-[#9aa4b4]" />
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => fitView())} className={itemCls}>
+                        <span>Zoom Extents</span>
+                        <Maximize2 className="w-3.5 h-3.5 text-[#9aa4b4]" />
+                      </button>
+                      {sep}
+                      <button type="button" onClick={() => runCtx(() => setOsnapEnabled((v) => !v))} className={itemCls}>
+                        <span>OSNAP (التقاط)</span>
+                        <span className={`font-mono text-[10px] ${osnapEnabled ? 'text-[#4ade80]' : 'text-[#9aa4b4]'}`}>{osnapEnabled ? 'ON' : 'OFF'}</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => setOrthoEnabled((v) => !v))} className={itemCls}>
+                        <span>ORTHO (تعامد)</span>
+                        <span className={`font-mono text-[10px] ${orthoEnabled ? 'text-[#4ade80]' : 'text-[#9aa4b4]'}`}>{orthoEnabled ? 'ON' : 'OFF'}</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => setPolarEnabled((v) => !v))} className={itemCls}>
+                        <span>POLAR (قطبي)</span>
+                        <span className={`font-mono text-[10px] ${polarEnabled ? 'text-[#4ade80]' : 'text-[#9aa4b4]'}`}>{polarEnabled ? 'ON' : 'OFF'}</span>
+                      </button>
+                    </>
+                  )}
+
+                  {ctxMenu.mode === 'edit' && (
+                    <>
+                      <button type="button" onClick={() => runCtx(() => executeCommand(lastCmdRef.current))} className={itemCls}>
+                        <span className="font-bold text-[#fae8b2]">{repeatLabel}</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">Enter</span>
+                      </button>
+                      {sep}
+                      <button type="button" onClick={() => runCtx(deleteSelected)} className={itemCls}>
+                        <span className="text-red-300 font-bold">Erase · حذف</span>
+                        <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => setTool('move'))} className={itemCls}>
+                        <span>Move · تحريك</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">M</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => setTool('copy'))} className={itemCls}>
+                        <span>Copy Selection · نسخ</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">CO</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => { const selSet = new Set(selectedIds); commitEntities(entities.map((x) => (selSet.has(x.id) ? rotateEntity(x, 45) : x))); pushLog('ROTATE 45°'); })} className={itemCls}>
+                        <span>Rotate · تدوير 45°</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">RO</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => setTool('scale'))} className={itemCls}>
+                        <span>Scale · تكبير/تصغير</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">SC</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => { const selSet = new Set(selectedIds); commitEntities([...entities, ...entities.filter((x) => selSet.has(x.id)).map((t) => ({ ...mirrorEntityH(t), id: nextCadId('mr') }))]); pushLog('MIRROR created'); })} className={itemCls}>
+                        <span>Mirror · عكس</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">MI</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => setShowColorPopover(true))} className={itemCls}>
+                        <span className="text-[#fae8b2]">Color · تغيير اللون</span>
+                        <Palette className="w-3.5 h-3.5 text-[#e2b859]" />
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => executeCommand('SETBYLAYER'))} className={itemCls}>
+                        <span>SetByLayer · لون الطبقة</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">SBL</span>
+                      </button>
+                      <button type="button" onClick={() => setCtxSub(ctxSub === 'order' ? null : 'order')} className={itemCls}>
+                        <span>Draw Order · ترتيب الظهور</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">{ctxSub === 'order' ? '▾' : '◂'}</span>
+                      </button>
+                      {ctxSub === 'order' && (
+                        <div className="bg-[#0e121a] border-y border-white/10 py-1 pr-3">
+                          <button type="button" onClick={() => runCtx(() => { const selSet = new Set(selectedIds); commitEntities([...entities.filter((e) => !selSet.has(e.id)), ...entities.filter((e) => selSet.has(e.id))]); pushLog('DRAWORDER: Front.'); })} className={itemCls}>
+                            <span>Bring to Front · للأمام</span>
+                            <ArrowUp className="w-3 h-3 text-[#4ade80]" />
+                          </button>
+                          <button type="button" onClick={() => runCtx(() => { const selSet = new Set(selectedIds); commitEntities([...entities.filter((e) => selSet.has(e.id)), ...entities.filter((e) => !selSet.has(e.id))]); pushLog('DRAWORDER: Back.'); })} className={itemCls}>
+                            <span>Send to Back · للخلف</span>
+                            <ArrowDown className="w-3 h-3 text-[#94a3b8]" />
+                          </button>
+                        </div>
+                      )}
+                      {sep}
+                      <button type="button" onClick={() => runCtx(() => executeCommand('COPYBASE'))} className={itemCls}>
+                        <span>Copy to Clipboard</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">CB</span>
+                      </button>
+                      {clipboardEnts.length > 0 && (
+                        <button type="button" onClick={() => runCtx(() => executeCommand('PASTECLIP'))} className={itemCls}>
+                          <span>Paste ({clipboardEnts.length})</span>
+                          <span className="font-mono text-[10px] text-[#9aa4b4]">PASTE</span>
+                        </button>
+                      )}
+                      <button type="button" onClick={() => runCtx(() => executeCommand('SELECTSIMILAR'))} className={itemCls}>
+                        <span>Select Similar · مشابه</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">SS</span>
+                      </button>
+                      {selectedEntity?.type === 'POLYLINE' && (
+                        <button type="button" onClick={() => runCtx(() => executeCommand('EXPLODE'))} className={itemCls}>
+                          <span>Explode · تفجير</span>
+                          <span className="font-mono text-[10px] text-[#9aa4b4]">X</span>
+                        </button>
+                      )}
+                      <button type="button" onClick={() => runCtx(() => executeCommand('REVERSE'))} className={itemCls}>
+                        <span>Reverse · عكس الاتجاه</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">REV</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => executeCommand('ISOLATE'))} className={itemCls}>
+                        <span>Isolate Layer · عزل طبقة</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">ISO</span>
+                      </button>
+                      {sep}
+                      <button type="button" onClick={() => runCtx(() => setSelectedIds([]))} className={itemCls}>
+                        <span>Deselect All · إلغاء التحديد</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">Esc</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => setShowProps(true))} className={itemCls}>
+                        <span className="font-bold text-[#38bdf8]">Properties · الخصائص</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">PR</span>
+                      </button>
+                    </>
+                  )}
+
+                  {ctxMenu.mode === 'default' && (
+                    <>
+                      <button type="button" onClick={() => runCtx(() => executeCommand(lastCmdRef.current))} className={itemCls}>
+                        <span className="font-bold text-[#fae8b2]">{repeatLabel}</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">Enter</span>
+                      </button>
+                      <button type="button" onClick={() => setCtxSub(ctxSub === 'recent' ? null : 'recent')} className={itemCls}>
+                        <span>Recent Input · الأخيرة</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">{ctxSub === 'recent' ? '▾' : '◂'}</span>
+                      </button>
+                      {ctxSub === 'recent' && (
+                        <div className="bg-[#0e121a] border-y border-white/10 py-1 pr-3">
+                          {recentCmds.map((rc) => {
+                            const info = CAD_COMMANDS.find((c) => c.cmd === rc || c.alias === rc);
+                            return (
+                              <button key={rc} type="button" onClick={() => runCtx(() => executeCommand(rc))} className={itemCls}>
+                                <span className="truncate">{info?.label || rc}</span>
+                                <span className="font-mono text-[10px] text-[#fae8b2]">{rc}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {sep}
+                      {clipboardEnts.length > 0 && (
+                        <>
+                          <button type="button" onClick={() => runCtx(() => executeCommand('PASTECLIP'))} className={itemCls}>
+                            <span>Paste · لصق ({clipboardEnts.length})</span>
+                            <span className="font-mono text-[10px] text-[#9aa4b4]">PASTE</span>
+                          </button>
+                          {sep}
+                        </>
+                      )}
+                      <button type="button" onClick={() => runCtx(() => setTool('pan'))} className={itemCls}>
+                        <span>Pan · تحريك اللوحة</span>
+                        <Hand className="w-3.5 h-3.5 text-[#9aa4b4]" />
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => fitView())} className={itemCls}>
+                        <span>Zoom Extents · احتواء</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">Z</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => zoomViewAround(0, 0, viewRef.current.scale * 1.4))} className={itemCls}>
+                        <span>Zoom In · تكبير</span>
+                        <ZoomIn className="w-3.5 h-3.5 text-[#9aa4b4]" />
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => zoomViewAround(0, 0, viewRef.current.scale / 1.4))} className={itemCls}>
+                        <span>Zoom Out · تصغير</span>
+                        <ZoomOut className="w-3.5 h-3.5 text-[#9aa4b4]" />
+                      </button>
+                      {sep}
+                      <button type="button" onClick={() => runCtx(undo)} className={itemCls}>
+                        <span>Undo · تراجع</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">U</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(redo)} className={itemCls}>
+                        <span>Redo · إعادة</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">REDO</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => executeCommand('SELECTALL'))} className={itemCls}>
+                        <span>Select All · تحديد الكل</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">ALL</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => executeCommand('QSELECT'))} className={itemCls}>
+                        <span>Quick Select · تحديد سريع</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">QS</span>
+                      </button>
+                      {hiddenLayers.size > 0 && (
+                        <button type="button" onClick={() => runCtx(() => executeCommand('UNISOLATE'))} className={itemCls}>
+                          <span className="text-[#4ade80]">Show All Layers · إظهار الكل</span>
+                          <span className="font-mono text-[10px] text-[#9aa4b4]">UNISO</span>
+                        </button>
+                      )}
+                      {sep}
+                      <button type="button" onClick={() => runCtx(() => setShowGrid((v) => !v))} className={itemCls}>
+                        <span>Grid · الشبكة</span>
+                        <span className={`font-mono text-[10px] ${showGrid ? 'text-[#4ade80]' : 'text-[#9aa4b4]'}`}>{showGrid ? 'ON' : 'OFF'}</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => setOsnapEnabled((v) => !v))} className={itemCls}>
+                        <span>OSNAP · التقاط</span>
+                        <span className={`font-mono text-[10px] ${osnapEnabled ? 'text-[#4ade80]' : 'text-[#9aa4b4]'}`}>{osnapEnabled ? 'ON' : 'OFF'}</span>
+                      </button>
+                      <button type="button" onClick={() => runCtx(() => setShowProps((v) => !v))} className={itemCls}>
+                        <span className="font-bold text-[#38bdf8]">Options / Properties</span>
+                        <span className="font-mono text-[10px] text-[#9aa4b4]">PR</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Right Properties Inspector Panel */}
