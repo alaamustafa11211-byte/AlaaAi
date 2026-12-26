@@ -6984,10 +6984,10 @@ export function AutoCadStudioScreen({
                     {selectedEntity.points.length <= 16 && (
                       <div className="max-h-28 overflow-y-auto pt-1 border-t border-white/10 space-y-1">
                         {selectedEntity.points.map((pt, vi) => (
-                          <div key={vi} className="grid grid-cols-[18px_1fr_1fr] gap-1 items-center">
+                          <div key={vi} className="grid grid-cols-[18px_minmax(0,1fr)_minmax(0,1fr)] gap-1 items-center">
                             <span className="font-mono text-[9px] text-[#9aa4b4]">{vi + 1}</span>
-                            <input type="number" step="0.1" value={Number(pt.x.toFixed(2))} onChange={(e) => { const v = parseFloat(e.target.value); if (!Number.isFinite(v)) return; commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POLYLINE' ? { ...x, points: x.points.map((p, k) => (k === vi ? { ...p, x: v } : p)) } : x))); }} className="h-6 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-white" />
-                            <input type="number" step="0.1" value={Number(pt.y.toFixed(2))} onChange={(e) => { const v = parseFloat(e.target.value); if (!Number.isFinite(v)) return; commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POLYLINE' ? { ...x, points: x.points.map((p, k) => (k === vi ? { ...p, y: v } : p)) } : x))); }} className="h-6 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-white" />
+                            <input type="number" step="0.1" value={Number(pt.x.toFixed(2))} onChange={(e) => { const v = parseFloat(e.target.value); if (!Number.isFinite(v)) return; commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POLYLINE' ? { ...x, points: x.points.map((p, k) => (k === vi ? { ...p, x: v } : p)) } : x))); }} className="w-full min-w-0 h-6 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-white" />
+                            <input type="number" step="0.1" value={Number(pt.y.toFixed(2))} onChange={(e) => { const v = parseFloat(e.target.value); if (!Number.isFinite(v)) return; commitEntities(entities.map((x) => (x.id === selectedEntity.id && x.type === 'POLYLINE' ? { ...x, points: x.points.map((p, k) => (k === vi ? { ...p, y: v } : p)) } : x))); }} className="w-full min-w-0 h-6 px-1 rounded bg-[#181d27] border border-white/10 font-mono text-[10px] text-white" />
                           </div>
                         ))}
                       </div>

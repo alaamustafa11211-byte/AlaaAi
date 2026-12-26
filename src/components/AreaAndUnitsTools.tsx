@@ -212,22 +212,40 @@ export function AreaCalculatorScreen({
     const maxY = Math.max(...pts.map((p) => p.y));
     const spanX = Math.max(1, maxX - minX);
     const spanY = Math.max(1, maxY - minY);
-    const scale = Math.min(270 / spanX, 130 / spanY);
-    const mapX = (x: number) => 55 + (x - minX) * scale + (270 - spanX * scale) / 2;
-    const mapY = (y: number) => 160 - (y - minY) * scale - (130 - spanY * scale) / 2;
-    const str = pts.map((p) => `${mapX(p.x)},${mapY(p.y)}`).join(' ');
+    const scale = Math.min(250 / spanX, 118 / spanY);
+    const mapX = (x: number) => 65 + (x - minX) * scale + (250 - spanX * scale) / 2;
+    const mapY = (y: number) => 154 - (y - minY) * scale - (118 - spanY * scale) / 2;
+    const screenPts = pts.map((p) => ({ sx: mapX(p.x), sy: mapY(p.y) }));
+    const cx = screenPts.reduce((s, p) => s + p.sx, 0) / Math.max(1, screenPts.length);
+    const cy = screenPts.reduce((s, p) => s + p.sy, 0) / Math.max(1, screenPts.length);
+    const str = screenPts.map((p) => `${p.sx},${p.sy}`).join(' ');
 
     return (
       <svg viewBox="0 0 380 190" className="w-full h-44 sm:h-52">
-        <polygon points={str} fill="rgba(226,184,89,0.1)" stroke="#e2b859" strokeWidth="2.4" />
-        {pts.map((p, i) => (
-          <g key={i}>
-            <circle cx={mapX(p.x)} cy={mapY(p.y)} r="4" fill="#fae8b2" />
-            <text x={mapX(p.x) + 6} y={mapY(p.y) - 6} fill="#f3d78a" fontSize="10" fontFamily="IBM Plex Mono">
-              P{i + 1}
-            </text>
-          </g>
-        ))}
+        <polygon points={str} fill="rgba(226,184,89,0.12)" stroke="#e2b859" strokeWidth="2.4" strokeLinejoin="round" />
+        {screenPts.map((p, i) => {
+          const dx = p.sx - cx;
+          const dy = p.sy - cy;
+          const len = Math.hypot(dx, dy) || 1;
+          const lx = Math.max(18, Math.min(362, p.sx + (dx / len) * 14));
+          const ly = Math.max(16, Math.min(180, p.sy + (dy / len) * 14));
+          return (
+            <g key={i}>
+              <circle cx={p.sx} cy={p.sy} r="4" fill="#fae8b2" stroke="#120f09" strokeWidth="1" />
+              <text
+                x={lx}
+                y={ly + 3.5}
+                textAnchor="middle"
+                fill="#f3d78a"
+                fontSize="10.5"
+                fontWeight="600"
+                fontFamily="IBM Plex Mono"
+              >
+                P{i + 1}
+              </text>
+            </g>
+          );
+        })}
       </svg>
     );
   };
@@ -267,7 +285,12 @@ export function AreaCalculatorScreen({
       <div className="gold-card rounded-2xl p-3 sm:p-4">{renderBlueprint()}</div>
 
       {/* Inputs */}
-      <div className="gold-card rounded-2xl p-5 space-y-4">
+      <div className="gold-card rounded-2xl p-4 sm:p-5 space-y-4">
+        <p className="text-xs text-[#cbb88c] leading-relaxed">
+          {shape === 'polygon'
+            ? 'اكتب إحداثيات كل ركن بالترتيب حوالين الأرض — المساحة والرسمة هيتحسبوا لوحدهم تحت.'
+            : 'اكتب الأرقام والنتيجة هتطلعلك فوراً تحت بالمتر المربع والفدان والقيراط والسهم.'}
+        </p>
         {shape === 'rect' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block">
@@ -375,21 +398,27 @@ export function AreaCalculatorScreen({
         )}
 
         {shape === 'polygon' && (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
+          <div className="space-y-2.5 min-w-0">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-sm text-[#bfb191]">إحداثيات النقاط (X, Y بالمتر)</span>
               <button
                 type="button"
                 onClick={() => setPolyPoints((p) => [...p, { x: '0', y: '0' }])}
-                className="gold-outline-btn min-h-[38px] px-3 rounded-lg text-xs flex items-center gap-1 cursor-pointer"
+                className="gold-outline-btn min-h-[38px] px-3 rounded-lg text-xs flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>إضافة نقطة</span>
               </button>
             </div>
+            <div className="grid grid-cols-[32px_minmax(0,1fr)_minmax(0,1fr)_40px] gap-2 items-center text-[11px] font-display font-semibold text-[#cbb88c] px-0.5">
+              <span className="text-center">#</span>
+              <span className="text-center">الشرق X</span>
+              <span className="text-center">الشمال Y</span>
+              <span />
+            </div>
             {polyPoints.map((pt, idx) => (
-              <div key={idx} className="grid grid-cols-[44px_1fr_1fr_44px] gap-2 items-center">
-                <span className="text-xs font-mono text-[#e2b859] text-center">P{idx + 1}</span>
+              <div key={idx} className="grid grid-cols-[32px_minmax(0,1fr)_minmax(0,1fr)_40px] gap-2 items-center w-full min-w-0">
+                <span className="text-xs font-mono text-[#e2b859] text-center font-semibold">P{idx + 1}</span>
                 <input
                   type="number"
                   step="any"
@@ -401,7 +430,7 @@ export function AreaCalculatorScreen({
                       prev.map((item, i) => (i === idx ? { ...item, x: e.target.value } : item))
                     )
                   }
-                  className="surface-input min-h-[42px] rounded-lg px-3 font-mono text-sm tabular-nums"
+                  className="surface-input w-full min-w-0 min-h-[42px] rounded-lg px-2.5 font-mono text-sm tabular-nums"
                 />
                 <input
                   type="number"
@@ -414,13 +443,13 @@ export function AreaCalculatorScreen({
                       prev.map((item, i) => (i === idx ? { ...item, y: e.target.value } : item))
                     )
                   }
-                  className="surface-input min-h-[42px] rounded-lg px-3 font-mono text-sm tabular-nums"
+                  className="surface-input w-full min-w-0 min-h-[42px] rounded-lg px-2.5 font-mono text-sm tabular-nums"
                 />
                 <button
                   type="button"
                   disabled={polyPoints.length <= 3}
                   onClick={() => setPolyPoints((prev) => prev.filter((_, i) => i !== idx))}
-                  className="min-h-[42px] rounded-lg border border-[#e2b859]/20 text-[#bfb191] hover:text-red-400 disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                  className="w-full min-h-[42px] rounded-lg border border-[#e2b859]/20 text-[#bfb191] hover:text-red-400 hover:border-red-400/40 disabled:opacity-30 flex items-center justify-center cursor-pointer shrink-0"
                   aria-label="حذف نقطة"
                 >
                   <Trash2 className="w-4 h-4" />

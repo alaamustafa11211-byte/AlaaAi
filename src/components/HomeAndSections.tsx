@@ -56,31 +56,31 @@ export function HomeDashboard({
     {
       id: 'gps',
       title: 'GPS',
-      subtitle: 'الموقع المباشر',
+      subtitle: 'الموقع وتحويل النقط',
       icon: <MapPin className="w-8 h-8 text-[#e2b859]" />,
     },
     {
       id: 'ocr',
       title: 'استخراج النصوص',
-      subtitle: 'OCR من الصور',
+      subtitle: 'صورة لكلام مكتوب',
       icon: <ScanText className="w-8 h-8 text-[#e2b859]" />,
     },
     {
       id: 'camera',
       title: 'الكاميرا الذكية',
-      subtitle: 'تصوير وتحليل',
+      subtitle: 'تصوير وشرح فوري',
       icon: <Camera className="w-8 h-8 text-[#e2b859]" />,
     },
     {
       id: 'civil',
       title: 'Civil',
-      subtitle: 'أدوات مدنية',
+      subtitle: 'الطرق والميول والمدني',
       icon: <Compass className="w-8 h-8 text-[#e2b859]" />,
     },
     {
       id: 'autocad',
       title: 'AutoCAD',
-      subtitle: 'ملفات ومخططات',
+      subtitle: 'رسم وفتح اللوحات',
       icon: <AutoCadEmblem size={38} />,
     },
     {
@@ -123,12 +123,14 @@ export function HomeDashboard({
             <p className="text-xs sm:text-sm text-[#e8d9b5] mt-0.5">
               ماذا تريد أن نفعل اليوم؟
             </p>
-            <div className="flex items-center gap-2 text-[11px] text-[#bfb191] mt-1.5 tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#bfb191] mt-1.5 tabular-nums">
               <span>{savedCount} محفوظ</span>
               <span aria-hidden="true">·</span>
-              <span>{gpsCount} GPS</span>
+              <span>{gpsCount} نقطة</span>
               <span aria-hidden="true">·</span>
-              <span>{projectsCount} مشاريع</span>
+              <span>{projectsCount} مشروع</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-[#e2b859]">شغال أوفلاين</span>
             </div>
           </div>
         </div>

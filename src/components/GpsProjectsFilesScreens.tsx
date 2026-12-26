@@ -195,21 +195,21 @@ export function GpsTrackerScreen({
             value={ptName}
             onChange={(e) => setPtName(e.target.value)}
             placeholder="اسم النقطة"
-            className="surface-input min-h-[44px] rounded-xl px-3 text-sm"
+            className="surface-input w-full min-w-0 min-h-[44px] rounded-xl px-3 text-sm"
           />
           <input
             type="text"
             value={ptCode}
             onChange={(e) => setPtCode(e.target.value)}
             placeholder="الكود (BM/CP)"
-            className="surface-input min-h-[44px] rounded-xl px-3 text-sm"
+            className="surface-input w-full min-w-0 min-h-[44px] rounded-xl px-3 text-sm"
           />
           <input
             type="text"
             value={ptNote}
             onChange={(e) => setPtNote(e.target.value)}
             placeholder="ملاحظة (اختياري)"
-            className="surface-input min-h-[44px] rounded-xl px-3 text-sm"
+            className="surface-input w-full min-w-0 min-h-[44px] rounded-xl px-3 text-sm"
           />
         </div>
         <button
@@ -351,19 +351,19 @@ export function ProjectsScreen({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="اسم المشروع"
-              className="surface-input min-h-[44px] rounded-xl px-3.5 text-sm"
+              className="surface-input w-full min-w-0 min-h-[44px] rounded-xl px-3.5 text-sm"
             />
             <input
               value={client}
               onChange={(e) => setClient(e.target.value)}
               placeholder="العميل / المالك"
-              className="surface-input min-h-[44px] rounded-xl px-3.5 text-sm"
+              className="surface-input w-full min-w-0 min-h-[44px] rounded-xl px-3.5 text-sm"
             />
             <input
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               placeholder="الموقع"
-              className="surface-input min-h-[44px] rounded-xl px-3.5 text-sm"
+              className="surface-input w-full min-w-0 min-h-[44px] rounded-xl px-3.5 text-sm"
             />
             <input
               type="number"
@@ -371,7 +371,7 @@ export function ProjectsScreen({
               onChange={(e) => setBudget(e.target.value)}
               placeholder="الميزانية التقديرية"
               dir="ltr"
-              className="surface-input min-h-[44px] rounded-xl px-3.5 font-mono text-sm"
+              className="surface-input w-full min-w-0 min-h-[44px] rounded-xl px-3.5 font-mono text-sm"
             />
           </div>
           <button

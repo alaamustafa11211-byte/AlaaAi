@@ -264,13 +264,13 @@ export default function App() {
   const mobileTabs: Array<{ id: ScreenId | 'menu'; label: string; icon: React.ReactNode }> = [
     { id: 'home', label: 'الرئيسية', icon: <Home className="w-5 h-5" /> },
     { id: 'engineering', label: 'الهندسة', icon: <HardHat className="w-5 h-5" /> },
-    { id: 'autocad', label: 'AutoCAD', icon: <AutoCadEmblem size={20} /> },
+    { id: 'autocad', label: 'AutoCAD', icon: <AutoCadEmblem size={22} /> },
     { id: 'gps', label: 'GPS/SDR', icon: <MapPin className="w-5 h-5" /> },
     { id: 'menu', label: 'المزيد', icon: <MoreHorizontal className="w-5 h-5" /> },
   ];
 
   return (
-    <div className="min-h-screen flex bg-[#060605] text-[#faf4e6]">
+    <div className="min-h-screen w-full overflow-x-clip flex bg-[#060605] text-[#faf4e6]">
       {/* Desktop Permanent RTL Sidebar Rail */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 shrink-0 border-l border-[#e2b859]/20 bg-[#0a0906] sticky top-0 h-screen">
         <div className="p-5 border-b border-[#e2b859]/18 flex items-center gap-3">
@@ -318,9 +318,9 @@ export default function App() {
       </aside>
 
       {/* Main Content Column */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 w-full overflow-x-clip">
         {/* Compact Mobile Top Header */}
-        <header className="no-print lg:hidden sticky top-0 z-30 h-14 px-4 flex items-center justify-between gap-3 bg-[#090806]/95 backdrop-blur-md border-b border-[#e2b859]/20">
+        <header className="no-print lg:hidden sticky top-0 z-30 w-full h-14 px-3 flex items-center justify-between gap-2 bg-[#090806]/95 backdrop-blur-md border-b border-[#e2b859]/20">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
@@ -533,7 +533,7 @@ export default function App() {
 
         {/* Mobile Bottom Thumb Tab Bar */}
         <nav
-          className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-[#090806]/95 backdrop-blur-md border-t border-[#e2b859]/22 grid grid-cols-5 items-center"
+          className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-30 w-full bg-[#090806]/95 backdrop-blur-md border-t border-[#e2b859]/22 grid grid-cols-5 items-center pb-[env(safe-area-inset-bottom)]"
           aria-label="التنقل السفلي"
         >
           {mobileTabs.map((t) => {
@@ -543,12 +543,12 @@ export default function App() {
                 key={t.id}
                 type="button"
                 onClick={() => (t.id === 'menu' ? setDrawerOpen(true) : navigate(t.id))}
-                className={`flex flex-col items-center justify-center min-h-[48px] gap-1 text-[10px] font-display cursor-pointer transition-colors ${
+                className={`flex flex-col items-center justify-center h-16 gap-1 text-[10px] font-display cursor-pointer transition-colors min-w-0 ${
                   active ? 'text-[#fae8b2] font-bold' : 'text-[#bfb191]'
                 }`}
               >
-                <span className={active ? 'text-[#e2b859]' : 'text-[#bfb191]'}>{t.icon}</span>
-                <span>{t.label}</span>
+                <span className={`flex items-center justify-center w-6 h-6 ${active ? 'text-[#e2b859]' : 'text-[#bfb191]'}`}>{t.icon}</span>
+                <span className="truncate max-w-full px-0.5">{t.label}</span>
               </button>
             );
           })}

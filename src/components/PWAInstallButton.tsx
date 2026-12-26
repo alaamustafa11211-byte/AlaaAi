@@ -77,12 +77,12 @@ export function OfflineIndicator() {
 
   return (
     <div
-      className="fixed bottom-20 lg:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-[#2a1f0a]/95 border border-[#e2b859]/50 px-3 py-1.5 text-[11px] font-display font-bold text-[#fae8b2] shadow-xl pointer-events-none"
+      className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-4 left-4 right-4 sm:right-auto max-w-[calc(100vw-2rem)] z-50 flex items-center gap-2 rounded-xl bg-[#2a1f0a]/95 border border-[#e2b859]/50 px-3 py-2 text-[11px] font-display font-bold text-[#fae8b2] shadow-xl pointer-events-none leading-snug"
       role="status"
       aria-live="polite"
     >
-      <span className="h-2 w-2 rounded-full bg-[#e2b859]" />
-      <span>وضع بدون إنترنت — يتم استخدام النسخة المحفوظة</span>
+      <span className="h-2 w-2 rounded-full bg-[#e2b859] shrink-0" />
+      <span>وضع أوفلاين — كل الأدوات والمساحة والكاد شغالة عادي (الذكاء الاصطناعي والـ OCR بس محتاجين نت)</span>
     </div>
   );
 }

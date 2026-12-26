@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { ArrowRight, CheckCircle2, AlertCircle, Info } from 'lucide-react';
 
 export function PortraitAvatar({
@@ -50,6 +50,7 @@ export function PortraitAvatar({
 }
 
 export function AiHexBadge({ size = 56 }: { size?: number }) {
+  const gradId = `aiGoldGrad-${useId().replace(/:/g, '')}`;
   return (
     <svg
       width={size}
@@ -63,7 +64,7 @@ export function AiHexBadge({ size = 56 }: { size?: number }) {
       <polygon
         points="40,10 66,25 66,55 40,70 14,55 14,25"
         fill="#14110b"
-        stroke="url(#aiGoldGrad)"
+        stroke={`url(#${gradId})`}
         strokeWidth="2.4"
       />
       <polygon
@@ -76,7 +77,7 @@ export function AiHexBadge({ size = 56 }: { size?: number }) {
         x="40"
         y="46"
         textAnchor="middle"
-        fill="url(#aiGoldGrad)"
+        fill={`url(#${gradId})`}
         fontFamily="Cairo, sans-serif"
         fontWeight="800"
         fontSize="21"
@@ -84,7 +85,7 @@ export function AiHexBadge({ size = 56 }: { size?: number }) {
         AI
       </text>
       <defs>
-        <linearGradient id="aiGoldGrad" x1="14" y1="10" x2="66" y2="70" gradientUnits="userSpaceOnUse">
+        <linearGradient id={gradId} x1="14" y1="10" x2="66" y2="70" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#fae8b2" />
           <stop offset="50%" stopColor="#e2b859" />
           <stop offset="100%" stopColor="#a77824" />
@@ -95,14 +96,15 @@ export function AiHexBadge({ size = 56 }: { size?: number }) {
 }
 
 export function AutoCadEmblem({ size = 44 }: { size?: number }) {
+  const gradId = `cadRedA-${useId().replace(/:/g, '')}`;
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" className="shrink-0">
-      <path d="M32 6L12 56L22 52L32 24L42 52L52 56L32 6Z" fill="url(#cadRedA)" />
-      <path d="M23 40L32 36L41 40L39 46L32 43L25 46L23 40Z" fill="#7f1d1d" />
+      <path d="M32 6L12 56L22 52L32 24L42 52L52 56L32 6Z" fill={`url(#${gradId})`} />
+      <path d="M23 40L32 36L41 40L39 46L32 43L25 46L23 40Z" fill="#991b1b" />
       <path d="M12 56L22 52L25 46L17 48L12 56Z" fill="#b91c1c" />
       <path d="M52 56L42 52L39 46L47 48L52 56Z" fill="#ef4444" />
       <defs>
-        <linearGradient id="cadRedA" x1="12" y1="6" x2="52" y2="56" gradientUnits="userSpaceOnUse">
+        <linearGradient id={gradId} x1="12" y1="6" x2="52" y2="56" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#f87171" />
           <stop offset="45%" stopColor="#dc2626" />
           <stop offset="100%" stopColor="#991b1b" />

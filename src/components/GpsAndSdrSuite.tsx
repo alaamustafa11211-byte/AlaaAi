@@ -505,7 +505,7 @@ export function GpsAndSdrSuiteScreen({
     <div className="animate-panel max-w-4xl mx-auto space-y-5">
       <ScreenHeader
         title="GPS ومحول الإحداثيات و SDR"
-        subtitle="رصد وتحويل حقيقي (عين العبد 1970 · ETM المصري · UTM · WGS84 · قطر ودبي) + SDR33/SDR20"
+        subtitle="لقط موقعك، تحويل الإحداثيات، وتجهيز ملفات SDR لجهاز المساحة"
         onBack={onBack}
       />
 
@@ -602,6 +602,11 @@ export function GpsAndSdrSuiteScreen({
             </div>
 
             {err && <p className="text-xs text-red-300 bg-red-950/30 border border-red-500/30 rounded-xl p-3">{err}</p>}
+            {!watching && !averaged && !err && (
+              <p className="text-xs text-[#cbb88c] leading-relaxed">
+                اضغط «بدء الرصد» وانتظر شوية لحد ما رقم الدقة (±م) يقل، وبعدين احفظ النقطة أو انسخها — يشتغل أوفلاين من غير نت.
+              </p>
+            )}
 
             {/* Coordinate System Selector (Ain el Abd 1970 / ETM Egypt 1907 / UTM) */}
             <div className="rounded-xl bg-[#0d0a06] border border-[#e2b859]/25 p-3 space-y-2.5">
@@ -681,13 +686,13 @@ export function GpsAndSdrSuiteScreen({
             {/* Precision metrics WGS84 */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
               <div className="rounded-xl bg-[#0a0805] border border-[#e2b859]/25 p-3">
-                <p className="text-[11px] text-[#bfb191]">Latitude (WGS84)</p>
+                <p className="text-[11px] text-[#bfb191]">خط العرض (Lat)</p>
                 <p className="font-mono font-bold text-sm sm:text-base text-[#fae8b2] mt-1 tabular-nums" dir="ltr">
                   {averaged ? averaged.lat.toFixed(7) : '---'}
                 </p>
               </div>
               <div className="rounded-xl bg-[#0a0805] border border-[#e2b859]/25 p-3">
-                <p className="text-[11px] text-[#bfb191]">Longitude (WGS84)</p>
+                <p className="text-[11px] text-[#bfb191]">خط الطول (Lng)</p>
                 <p className="font-mono font-bold text-sm sm:text-base text-[#fae8b2] mt-1 tabular-nums" dir="ltr">
                   {averaged ? averaged.lng.toFixed(7) : '---'}
                 </p>
@@ -797,9 +802,9 @@ export function GpsAndSdrSuiteScreen({
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#e2b859]/15">
-              <input value={ptName} onChange={(e) => setPtName(e.target.value)} placeholder="اسم النقطة" className="surface-input min-h-[42px] rounded-xl px-3 text-sm" />
-              <input value={ptCode} onChange={(e) => setPtCode(e.target.value)} placeholder="الكود (BM/CP)" className="surface-input min-h-[42px] rounded-xl px-3 text-sm" />
-              <input value={ptNote} onChange={(e) => setPtNote(e.target.value)} placeholder="ملاحظة" className="surface-input min-h-[42px] rounded-xl px-3 text-sm" />
+              <input value={ptName} onChange={(e) => setPtName(e.target.value)} placeholder="اسم النقطة" className="surface-input w-full min-w-0 min-h-[42px] rounded-xl px-3 text-sm" />
+              <input value={ptCode} onChange={(e) => setPtCode(e.target.value)} placeholder="الكود (BM/CP)" className="surface-input w-full min-w-0 min-h-[42px] rounded-xl px-3 text-sm" />
+              <input value={ptNote} onChange={(e) => setPtNote(e.target.value)} placeholder="ملاحظة" className="surface-input w-full min-w-0 min-h-[42px] rounded-xl px-3 text-sm" />
             </div>
             <button
               type="button"
@@ -973,11 +978,11 @@ export function GpsAndSdrSuiteScreen({
                 </div>
 
                 <div className="pt-2 border-t border-[#e2b859]/15 grid grid-cols-2 sm:grid-cols-6 gap-2">
-                  <input value={manualId} onChange={(e) => setManualId(e.target.value)} placeholder="ID" dir="ltr" className="surface-input h-9 rounded-lg px-2 text-xs font-mono" />
-                  <input value={manualN} onChange={(e) => setManualN(e.target.value)} placeholder="Northing" dir="ltr" className="surface-input h-9 rounded-lg px-2 text-xs font-mono" />
-                  <input value={manualE} onChange={(e) => setManualE(e.target.value)} placeholder="Easting" dir="ltr" className="surface-input h-9 rounded-lg px-2 text-xs font-mono" />
-                  <input value={manualZ} onChange={(e) => setManualZ(e.target.value)} placeholder="Z" dir="ltr" className="surface-input h-9 rounded-lg px-2 text-xs font-mono" />
-                  <input value={manualCode} onChange={(e) => setManualCode(e.target.value)} placeholder="Code" dir="ltr" className="surface-input h-9 rounded-lg px-2 text-xs font-mono" />
+                  <input value={manualId} onChange={(e) => setManualId(e.target.value)} placeholder="ID" dir="ltr" className="surface-input w-full min-w-0 h-9 rounded-lg px-2 text-xs font-mono" />
+                  <input value={manualN} onChange={(e) => setManualN(e.target.value)} placeholder="Northing" dir="ltr" className="surface-input w-full min-w-0 h-9 rounded-lg px-2 text-xs font-mono" />
+                  <input value={manualE} onChange={(e) => setManualE(e.target.value)} placeholder="Easting" dir="ltr" className="surface-input w-full min-w-0 h-9 rounded-lg px-2 text-xs font-mono" />
+                  <input value={manualZ} onChange={(e) => setManualZ(e.target.value)} placeholder="Z" dir="ltr" className="surface-input w-full min-w-0 h-9 rounded-lg px-2 text-xs font-mono" />
+                  <input value={manualCode} onChange={(e) => setManualCode(e.target.value)} placeholder="Code" dir="ltr" className="surface-input w-full min-w-0 h-9 rounded-lg px-2 text-xs font-mono" />
                   <button type="button" onClick={handleAddManualPoint} className="gold-outline-btn h-9 rounded-lg text-xs flex items-center justify-center gap-1 cursor-pointer">
                     <Plus className="w-3.5 h-3.5" />
                     <span>إضافة</span>

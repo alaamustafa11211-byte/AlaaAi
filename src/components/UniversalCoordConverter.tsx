@@ -348,10 +348,10 @@ export function UniversalCoordConverter({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display font-bold text-base sm:text-lg text-[#fae8b2]">
-              محول الإحداثيات الجيوديسي الحقيقي (EPSG / PROJ)
+              محول الإحداثيات
             </h2>
             <p className="text-[11px] text-[#bfb191]">
-              يدعم عين العبد 1970 و ETM المصري و UTM و WGS84 وقطر ودبي وأي نظام PROJ.4 مع فحص عكسي تلقائي بالمليمتر
+              اختار من نظام لإيه واكتب النقطة أو ارفع الملف — هيحوّلها لك فوراً بدقة عالية
             </p>
           </div>
           <div className="flex gap-1.5">
@@ -379,7 +379,7 @@ export function UniversalCoordConverter({
         {/* Source & Target CRS selector */}
         <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-2.5 items-end">
           <label className="block">
-            <span className="text-[11px] text-[#e2b859] font-display font-bold block mb-1">من نظام (Source CRS)</span>
+            <span className="text-[11px] text-[#e2b859] font-display font-bold block mb-1">من نظام</span>
             <select
               value={fromCrs}
               onChange={(e) => setFromCrs(e.target.value as CrsKey)}
@@ -400,7 +400,7 @@ export function UniversalCoordConverter({
           </button>
 
           <label className="block">
-            <span className="text-[11px] text-[#7dd3fc] font-display font-bold block mb-1">إلى نظام (Target CRS)</span>
+            <span className="text-[11px] text-[#7dd3fc] font-display font-bold block mb-1">إلى نظام</span>
             <select
               value={toCrs}
               onChange={(e) => setToCrs(e.target.value as CrsKey)}
@@ -459,34 +459,44 @@ export function UniversalCoordConverter({
             </div>
           )}
 
-          {needsAinShift && (
-            <label className="rounded-xl bg-[#0d0a06] border border-[#e2b859]/25 p-2.5 block">
-              <span className="text-[11px] text-[#e2b859] block mb-1">معامل تحويل عين العبد 1970</span>
-              <select
-                value={ainShift}
-                onChange={(e) => setAinShift(e.target.value as AinElAbdShiftId)}
-                className="surface-input w-full h-8 rounded-lg px-2 text-xs"
-              >
-                {Object.values(AIN_EL_ABD_SHIFTS).map((s) => (
-                  <option key={s.id} value={s.id}>{s.labelAr}</option>
-                ))}
-              </select>
-            </label>
-          )}
+          {(needsAinShift || needsEgyptShift) && (
+            <details className="sm:col-span-2 rounded-xl bg-[#0d0a06] border border-[#e2b859]/20 p-2.5 text-xs group">
+              <summary className="cursor-pointer font-display font-semibold text-[#cbb88c] hover:text-[#fae8b2] select-none list-none flex items-center justify-between gap-2">
+                <span>خيارات متقدمة (معامل التحويل الرسمي مختار تلقائياً)</span>
+                <span className="text-[11px] text-[#e2b859] group-open:rotate-180 transition-transform">▾</span>
+              </summary>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2.5 pt-2.5 border-t border-[#e2b859]/15">
+                {needsAinShift && (
+                  <label className="block">
+                    <span className="text-[11px] text-[#e2b859] block mb-1">معامل تحويل عين العبد 1970</span>
+                    <select
+                      value={ainShift}
+                      onChange={(e) => setAinShift(e.target.value as AinElAbdShiftId)}
+                      className="surface-input w-full h-8 rounded-lg px-2 text-xs"
+                    >
+                      {Object.values(AIN_EL_ABD_SHIFTS).map((s) => (
+                        <option key={s.id} value={s.id}>{s.labelAr}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
 
-          {needsEgyptShift && (
-            <label className="rounded-xl bg-[#0d0a06] border border-[#e2b859]/25 p-2.5 block">
-              <span className="text-[11px] text-[#e2b859] block mb-1">معامل تحويل مصر 1907 (ETM)</span>
-              <select
-                value={egyptShift}
-                onChange={(e) => setEgyptShift(e.target.value as EgyptShiftId)}
-                className="surface-input w-full h-8 rounded-lg px-2 text-xs"
-              >
-                {Object.values(EGYPT_SHIFTS).map((s) => (
-                  <option key={s.id} value={s.id}>{s.labelAr}</option>
-                ))}
-              </select>
-            </label>
+                {needsEgyptShift && (
+                  <label className="block">
+                    <span className="text-[11px] text-[#e2b859] block mb-1">معامل تحويل مصر 1907 (ETM)</span>
+                    <select
+                      value={egyptShift}
+                      onChange={(e) => setEgyptShift(e.target.value as EgyptShiftId)}
+                      className="surface-input w-full h-8 rounded-lg px-2 text-xs"
+                    >
+                      {Object.values(EGYPT_SHIFTS).map((s) => (
+                        <option key={s.id} value={s.id}>{s.labelAr}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            </details>
           )}
         </div>
 

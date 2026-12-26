@@ -58,13 +58,12 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: [
             '**/assets/aistudio/**',
-            '**/assets/alaa-*.jpg',
             '**/pdf.worker-*.mjs',
             '**/wasm/**',
             'alaa-ai-single-file.html',
             'autocad-studio-standalone.html',
           ],
-          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
@@ -86,13 +85,13 @@ export default defineConfig(() => {
             {
               urlPattern: ({ url, sameOrigin }) =>
                 sameOrigin &&
-                (url.pathname.startsWith('/assets/aistudio/') ||
+                (url.pathname.startsWith('/assets/') ||
                   url.pathname.startsWith('/wasm/') ||
                   url.pathname.includes('pdf.worker-')),
               handler: 'CacheFirst',
               options: {
-                cacheName: 'app-heavy-assets-cache',
-                expiration: { maxEntries: 15, maxAgeSeconds: 60 * 60 * 24 * 30 },
+                cacheName: 'app-offline-assets-cache',
+                expiration: { maxEntries: 40, maxAgeSeconds: 60 * 60 * 24 * 60 },
                 cacheableResponse: { statuses: [200] },
               },
             },

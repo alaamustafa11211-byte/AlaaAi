@@ -660,6 +660,8 @@ export function LevelsSurveyScreen({
   const [gDx, setGDx] = useState('10');
   const [gDy, setGDy] = useState('10');
   const [gInputType, setGInputType] = useState<'rl' | 'staff'>('rl');
+  const [gBmRl, setGBmRl] = useState('100.000');
+  const [gBmBs, setGBmBs] = useState('1.850');
   const [gHi, setGHi] = useState('101.850');
   const [gDesignRl, setGDesignRl] = useState('100.250');
   const [gSwell, setGSwell] = useState('20');
@@ -839,19 +841,47 @@ export function LevelsSurveyScreen({
 
       {mode === 'traverse' && (
         <>
-          <div className="gold-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <label className="block w-full sm:w-60">
-              <span className="text-sm text-[#bfb191] block mb-1.5">منسوب الروبير المرجعي (BM RL)</span>
-              <input
-                type="number"
-                step="0.001"
-                value={bmRl}
-                onChange={(e) => setBmRl(e.target.value)}
-                dir="ltr"
-                className="surface-input w-full min-h-[46px] rounded-xl px-4 font-mono text-lg tabular-nums"
-              />
-            </label>
-            <div className="flex items-center gap-2">
+          <div className="gold-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+            <p className="text-xs text-[#cbb88c] leading-relaxed">
+              اكتب منسوب الروبير وقراءة القامة اللي قريتها عليه — سطح الميزان (HI) هيتحسب لوحده، وبعدين كمّل قرايات باقي النقط في الجدول.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <label className="block min-w-0">
+                <span className="text-xs text-[#bfb191] block mb-1.5">منسوب الروبير (BM)</span>
+                <input
+                  type="number"
+                  step="0.001"
+                  value={bmRl}
+                  onChange={(e) => setBmRl(e.target.value)}
+                  dir="ltr"
+                  className="surface-input w-full min-w-0 min-h-[46px] rounded-xl px-3 font-mono text-base tabular-nums"
+                />
+              </label>
+              <label className="block min-w-0">
+                <span className="text-xs text-[#e2b859] font-display font-bold block mb-1.5">قراءة القامة على الروبير (BS)</span>
+                <input
+                  type="number"
+                  step="0.001"
+                  value={rows[0]?.bs ?? ''}
+                  placeholder="مثال: 1.425"
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setRows((prev) =>
+                      prev.map((item, i) => (i === 0 ? { ...item, bs: v } : item))
+                    );
+                  }}
+                  dir="ltr"
+                  className="surface-input w-full min-w-0 min-h-[46px] rounded-xl px-3 font-mono text-base tabular-nums border-[#e2b859]/50"
+                />
+              </label>
+              <div className="rounded-xl bg-[#0a0805] border border-[#e2b859]/35 px-3 min-h-[46px] flex flex-col justify-center text-center">
+                <span className="text-[10px] text-[#cbb88c]">سطح الميزان (HI = BM + BS)</span>
+                <span className="font-mono font-bold text-base text-[#fae8b2] tabular-nums" dir="ltr">
+                  {((parseFloat(bmRl) || 0) + (parseFloat(rows[0]?.bs ?? '') || 0)).toFixed(3)} م
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
                 onClick={() =>
@@ -860,7 +890,7 @@ export function LevelsSurveyScreen({
                     { id: String(Date.now()), station: `PT-${prev.length}`, bs: '', fs: '1.500' },
                   ])
                 }
-                className="gold-outline-btn min-h-[46px] px-4 rounded-xl text-sm flex items-center gap-1.5 cursor-pointer"
+                className="gold-outline-btn min-h-[42px] px-4 rounded-xl text-sm flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>إضافة نقطة</span>
@@ -868,10 +898,10 @@ export function LevelsSurveyScreen({
               <button
                 type="button"
                 onClick={exportCsv}
-                className="gold-outline-btn min-h-[46px] px-4 rounded-xl text-sm flex items-center gap-1.5 cursor-pointer"
+                className="gold-outline-btn min-h-[42px] px-4 rounded-xl text-sm flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-4 h-4" />
-                <span>CSV</span>
+                <span>تصدير CSV</span>
               </button>
             </div>
           </div>
@@ -1010,6 +1040,8 @@ export function LevelsSurveyScreen({
           gDx={gDx}
           gDy={gDy}
           gInputType={gInputType}
+          gBmRl={gBmRl}
+          gBmBs={gBmBs}
           gHi={gHi}
           gDesignRl={gDesignRl}
           gSwell={gSwell}
@@ -1020,6 +1052,16 @@ export function LevelsSurveyScreen({
           onSetGDx={setGDx}
           onSetGDy={setGDy}
           onSetGInputType={setGInputType}
+          onSetGBmRl={(v) => {
+            setGBmRl(v);
+            const nextHi = (parseFloat(v) || 0) + (parseFloat(gBmBs) || 0);
+            setGHi(nextHi.toFixed(3));
+          }}
+          onSetGBmBs={(v) => {
+            setGBmBs(v);
+            const nextHi = (parseFloat(gBmRl) || 0) + (parseFloat(v) || 0);
+            setGHi(nextHi.toFixed(3));
+          }}
           onSetGHi={setGHi}
           onSetGDesignRl={setGDesignRl}
           onSetGSwell={setGSwell}
@@ -1029,6 +1071,9 @@ export function LevelsSurveyScreen({
             setGRows(4);
             setGCols(4);
             setGInputType('rl');
+            setGBmRl('100.000');
+            setGBmBs('1.850');
+            setGHi('101.850');
             setGDx('10');
             setGDy('10');
             setGridData(makeDefaultGrid(4, 4));
@@ -1057,6 +1102,8 @@ function SimpleGridSection({
   gDx,
   gDy,
   gInputType,
+  gBmRl,
+  gBmBs,
   gHi,
   gDesignRl,
   gSwell,
@@ -1067,6 +1114,8 @@ function SimpleGridSection({
   onSetGDx,
   onSetGDy,
   onSetGInputType,
+  onSetGBmRl,
+  onSetGBmBs,
   onSetGHi,
   onSetGDesignRl,
   onSetGSwell,
@@ -1082,6 +1131,8 @@ function SimpleGridSection({
   gDx: string;
   gDy: string;
   gInputType: 'rl' | 'staff';
+  gBmRl: string;
+  gBmBs: string;
   gHi: string;
   gDesignRl: string;
   gSwell: string;
@@ -1104,6 +1155,8 @@ function SimpleGridSection({
   onSetGDx: (v: string) => void;
   onSetGDy: (v: string) => void;
   onSetGInputType: (v: 'rl' | 'staff') => void;
+  onSetGBmRl: (v: string) => void;
+  onSetGBmBs: (v: string) => void;
   onSetGHi: (v: string) => void;
   onSetGDesignRl: (v: string) => void;
   onSetGSwell: (v: string) => void;
@@ -1120,6 +1173,66 @@ function SimpleGridSection({
     <div className="space-y-4">
       {/* Simple 3-step setup card */}
       <div className="gold-card rounded-2xl p-4 sm:p-5 space-y-4">
+        {/* Direct input mode toggle: Ready RL vs Staff reading with Benchmark */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onSetGInputType('rl')}
+            className={`flex-1 min-w-[130px] min-h-[40px] px-3 rounded-xl text-xs font-display font-bold cursor-pointer border ${
+              gInputType === 'rl'
+                ? 'bg-[#e2b859] text-[#140f05] border-[#e2b859]'
+                : 'bg-[#0e0b07] text-[#e8d9b5] border-[#e2b859]/25'
+            }`}
+          >
+            مناسيب جاهزة (RL)
+          </button>
+          <button
+            type="button"
+            onClick={() => onSetGInputType('staff')}
+            className={`flex-1 min-w-[130px] min-h-[40px] px-3 rounded-xl text-xs font-display font-bold cursor-pointer border ${
+              gInputType === 'staff'
+                ? 'bg-[#e2b859] text-[#140f05] border-[#e2b859]'
+                : 'bg-[#0e0b07] text-[#e8d9b5] border-[#e2b859]/25'
+            }`}
+          >
+            قراءات قامة + روبير
+          </button>
+        </div>
+
+        {/* Benchmark & Staff reading row (always visible in staff mode!) */}
+        {gInputType === 'staff' && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end rounded-xl bg-[#0d0a06] border border-[#e2b859]/30 p-3">
+            <label className="block min-w-0">
+              <span className="text-[11px] text-[#bfb191] block mb-1">منسوب الروبير (BM)</span>
+              <input
+                type="number"
+                step="0.001"
+                value={gBmRl}
+                onChange={(e) => onSetGBmRl(e.target.value)}
+                dir="ltr"
+                className="surface-input w-full min-w-0 h-10 rounded-xl px-3 font-mono text-sm text-center"
+              />
+            </label>
+            <label className="block min-w-0">
+              <span className="text-[11px] text-[#e2b859] font-display font-bold block mb-1">قراءة القامة على الروبير (BS)</span>
+              <input
+                type="number"
+                step="0.001"
+                value={gBmBs}
+                onChange={(e) => onSetGBmBs(e.target.value)}
+                dir="ltr"
+                className="surface-input w-full min-w-0 h-10 rounded-xl px-3 font-mono text-sm text-center border-[#e2b859]/50"
+              />
+            </label>
+            <div className="h-10 rounded-xl bg-[#15120c] border border-[#e2b859]/35 px-3 flex flex-col justify-center text-center">
+              <span className="text-[10px] text-[#cbb88c] leading-none">سطح الميزان (HI)</span>
+              <span className="font-mono font-bold text-sm text-[#fae8b2] leading-tight tabular-nums" dir="ltr">
+                {gHi}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
           {/* 1) Quick Grid Size */}
           <div>
@@ -1192,7 +1305,7 @@ function SimpleGridSection({
             onClick={() => setShowMore((v) => !v)}
             className="text-xs text-[#cbb88c] hover:text-[#fae8b2] cursor-pointer"
           >
-            {showMore ? '▲ إخفاء الخيارات المتقدمة' : '▼ خيارات متقدمة (قامة / انتفاش / مقاس مخصص)'}
+            {showMore ? '▲ إخفاء الخيارات المتقدمة' : '▼ خيارات متقدمة (انتفاش / دمك / مقاس مخصص / HI يدوي)'}
           </button>
           <div className="flex items-center gap-2">
             <button type="button" onClick={onReset} className="text-xs text-[#96896d] hover:text-[#fae8b2] flex items-center gap-1 cursor-pointer">
@@ -1220,29 +1333,19 @@ function SimpleGridSection({
               <input type="number" step="0.5" value={gDy} onChange={(e) => onSetGDy(e.target.value)} dir="ltr" className="surface-input w-full h-9 rounded-lg px-2 font-mono text-xs text-center" />
             </label>
             <label className="block">
-              <span className="text-[11px] text-[#bfb191] block mb-1">الإدخال</span>
-              <select value={gInputType} onChange={(e) => onSetGInputType(e.target.value as 'rl' | 'staff')} className="surface-input w-full h-9 rounded-lg px-2 text-xs">
-                <option value="rl">منسوب مباشر RL</option>
-                <option value="staff">قراءة قامة Staff</option>
-              </select>
+              <span className="text-[11px] text-[#bfb191] block mb-1">سطح الميزان HI يدوي</span>
+              <input type="number" step="0.001" value={gHi} onChange={(e) => onSetGHi(e.target.value)} dir="ltr" className="surface-input w-full h-9 rounded-lg px-2 font-mono text-xs text-center" />
             </label>
-            {gInputType === 'staff' ? (
+            <div className="grid grid-cols-2 gap-1.5">
               <label className="block">
-                <span className="text-[11px] text-[#bfb191] block mb-1">سطح الميزان HI</span>
-                <input type="number" step="0.001" value={gHi} onChange={(e) => onSetGHi(e.target.value)} dir="ltr" className="surface-input w-full h-9 rounded-lg px-2 font-mono text-xs text-center" />
+                <span className="text-[11px] text-[#bfb191] block mb-1">انتفاش%</span>
+                <input type="number" value={gSwell} onChange={(e) => onSetGSwell(e.target.value)} dir="ltr" className="surface-input w-full h-9 rounded-lg px-1.5 font-mono text-xs text-center" />
               </label>
-            ) : (
-              <div className="grid grid-cols-2 gap-1.5">
-                <label className="block">
-                  <span className="text-[11px] text-[#bfb191] block mb-1">انتفاش%</span>
-                  <input type="number" value={gSwell} onChange={(e) => onSetGSwell(e.target.value)} dir="ltr" className="surface-input w-full h-9 rounded-lg px-1.5 font-mono text-xs text-center" />
-                </label>
-                <label className="block">
-                  <span className="text-[11px] text-[#bfb191] block mb-1">دمك%</span>
-                  <input type="number" value={gCompact} onChange={(e) => onSetGCompact(e.target.value)} dir="ltr" className="surface-input w-full h-9 rounded-lg px-1.5 font-mono text-xs text-center" />
-                </label>
-              </div>
-            )}
+              <label className="block">
+                <span className="text-[11px] text-[#bfb191] block mb-1">دمك%</span>
+                <input type="number" value={gCompact} onChange={(e) => onSetGCompact(e.target.value)} dir="ltr" className="surface-input w-full h-9 rounded-lg px-1.5 font-mono text-xs text-center" />
+              </label>
+            </div>
           </div>
         )}
       </div>
@@ -1294,6 +1397,11 @@ function SimpleGridSection({
                           dir="ltr"
                           className="w-full bg-black/35 rounded-lg py-1 font-mono text-xs sm:text-sm text-center text-[#faf4e6] outline-none"
                         />
+                        {gInputType === 'staff' && (
+                          <span className="block mt-0.5 font-mono text-[9px] text-[#e8d9b5]" dir="ltr">
+                            RL {rl.toFixed(2)}
+                          </span>
+                        )}
                         <span
                           className={`block mt-0.5 font-mono text-[10px] ${
                             delta > 0.005 ? 'text-red-300' : delta < -0.005 ? 'text-emerald-300' : 'text-[#fae8b2]'

@@ -30,6 +30,7 @@
     background-color: #060605;
     color: #faf4e6;
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
   body {
@@ -118,6 +119,8 @@
   background: #0b0a07;
   border: 1px solid rgba(226, 184, 89, 0.28);
   color: #faf4e6;
+  min-width: 0;
+  max-width: 100%;
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
